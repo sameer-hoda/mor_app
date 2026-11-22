@@ -124,6 +124,14 @@ import dev.mor.app.data.Insights
 import dev.mor.app.data.Notif
 import dev.mor.app.data.Profile
 import dev.mor.app.data.friendlyErr
+import dev.mor.app.data.relevantSlot
+import dev.mor.app.ui.home.MacroDialRow
+import dev.mor.app.ui.home.dock.DockMetrics
+import dev.mor.app.ui.home.dock.DockSize
+import dev.mor.app.ui.home.dock.MorDock
+import dev.mor.app.ui.home.dock.dockMetrics
+import dev.mor.app.ui.home.dock.dockSizeFor
+import dev.mor.app.ui.home.water.WaterTracker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -269,115 +277,142 @@ fun HomeScreen2(nav: NavController, vm: AppVm) {
     val nowHour = java.time.LocalTime.now().hour
     val behindWater = nowHour in 14..20 && h.water < h.water_goal
     val quietEvening = (nowHour >= 21 || nowHour < 5) && h.kcal_eaten <= 0.0
+    val slot = relevantSlot(p.meal_times)
+    val reduced = rememberReducedMotion()
     MorScreen(dark = night, background = { HomeBackground(night, dim = quietEvening) }) {
-        Column(Modifier.fillMaxSize()) {
-            Spacer(Modifier.height(4.dp))
-            // A2: top bar, 68 tall, side padding 16.
-            Row(
-                Modifier.fillMaxWidth().padding(16.dp, 0.dp).height(60.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column {
-                    Text(
-                        LocalDate.now().dayOfWeek
-                            .getDisplayName(java.time.format.TextStyle.FULL, Locale.ENGLISH).uppercase(),
-                        fontSize = 12.sp, letterSpacing = (12 * 0.08).sp,
-                        color = onBg.dayLabel, fontFamily = FontFamily.Default,
-                    )
-                    Text(
-                        greetingFor(), fontSize = 22.sp, lineHeight = (22 * 1.15).sp,
-                        color = onBg.greeting, fontFamily = FontFamily.Serif,
-                    )
-                }
-                Spacer(Modifier.weight(1f))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val aInter = remember { MutableInteractionSource() }
-                    val aScale = h2PressScale(aInter)
-                    Box(
-                        Modifier
-                            .size(46.dp)
-                            .graphicsLayer { scaleX = aScale; scaleY = aScale }
-                            .background(H2IconBtnBg, CircleShape)
-                            .border(1.dp, H2Border, CircleShape)
-                            .onGloballyPositioned { avatarCenter = it.boundsInRoot().center }
-                            .clickable(
-                                interactionSource = aInter, indication = null,
-                            ) { profileOpen = true },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            painterResource(R.drawable.ic_person_line), null,
-                            tint = H2Teal, modifier = Modifier.size(24.dp),
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val dockSize = dockSizeFor(maxWidth.value.roundToInt(), maxHeight.value.roundToInt())
+            val dock = dockMetrics(dockSize)
+            Column(Modifier.fillMaxSize()) {
+                Spacer(Modifier.height(4.dp))
+                // A2: top bar, 68 tall, side padding 16. Pinned above the scroll.
+                Row(
+                    Modifier.fillMaxWidth().padding(16.dp, 0.dp).height(60.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column {
+                        Text(
+                            LocalDate.now().dayOfWeek
+                                .getDisplayName(java.time.format.TextStyle.FULL, Locale.ENGLISH).uppercase(),
+                            fontSize = 12.sp, letterSpacing = (12 * 0.08).sp,
+                            color = onBg.dayLabel, fontFamily = FontFamily.Default,
+                        )
+                        Text(
+                            greetingFor(), fontSize = 22.sp, lineHeight = (22 * 1.15).sp,
+                            color = onBg.greeting, fontFamily = FontFamily.Serif,
                         )
                     }
-                    val bInter = remember { MutableInteractionSource() }
-                    val bScale = h2PressScale(bInter)
-                    Box(
-                        Modifier
-                            .size(46.dp)
-                            .graphicsLayer { scaleX = bScale; scaleY = bScale }
-                            .background(H2IconBtnBg, CircleShape)
-                            .border(1.dp, H2Border, CircleShape)
-                            .clickable(
-                                interactionSource = bInter, indication = null,
-                            ) { notesOpen = true },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            painterResource(R.drawable.ic_bell), null,
-                            tint = H2Teal, modifier = Modifier.size(22.dp),
-                        )
-                        if (h.unread > 0) UnreadBadge(h.unread, Modifier.align(Alignment.TopEnd))
-                    }
-                }
-            }
-
-            // Next-version item 10 (S9) + item 18: Neelu stands beside the tip
-            // bubble on the real artwork, bottom-aligned, never over the text.
-            // She breathes slowly; waddles when you are behind on water.
-            Row(Modifier.fillMaxWidth().padding(end = 16.dp), verticalAlignment = Alignment.Bottom) {
-                // Issue 15: no "Eat anything?" bubble before the first meal of the day.
-                if (h.kcal_eaten > 0.0) {
-                    Box(Modifier.weight(1f)) { Bubble(bubbleText(h)) }
-                } else {
                     Spacer(Modifier.weight(1f))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val aInter = remember { MutableInteractionSource() }
+                        val aScale = h2PressScale(aInter)
+                        Box(
+                            Modifier
+                                .size(46.dp)
+                                .graphicsLayer { scaleX = aScale; scaleY = aScale }
+                                .background(H2IconBtnBg, CircleShape)
+                                .border(1.dp, H2Border, CircleShape)
+                                .onGloballyPositioned { avatarCenter = it.boundsInRoot().center }
+                                .clickable(
+                                    interactionSource = aInter, indication = null,
+                                ) { profileOpen = true },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                painterResource(R.drawable.ic_person_line), null,
+                                tint = H2Teal, modifier = Modifier.size(24.dp),
+                            )
+                        }
+                        val bInter = remember { MutableInteractionSource() }
+                        val bScale = h2PressScale(bInter)
+                        Box(
+                            Modifier
+                                .size(46.dp)
+                                .graphicsLayer { scaleX = bScale; scaleY = bScale }
+                                .background(H2IconBtnBg, CircleShape)
+                                .border(1.dp, H2Border, CircleShape)
+                                .clickable(
+                                    interactionSource = bInter, indication = null,
+                                ) { notesOpen = true },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                painterResource(R.drawable.ic_bell), null,
+                                tint = H2Teal, modifier = Modifier.size(22.dp),
+                            )
+                            if (h.unread > 0) UnreadBadge(h.unread, Modifier.align(Alignment.TopEnd))
+                        }
+                    }
                 }
-                HomeNeelu(
-                    56.dp,
-                    waddle = behindWater,
-                    sleepy = quietEvening || neeluAnim == "sleep",
-                    modifier = Modifier.padding(start = 6.dp, bottom = 2.dp),
-                )
+
+                // Everything between the pinned header and the pinned dock scrolls.
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState())
+                        .navigationBarsPadding()
+                        .padding(bottom = dock.totalHeight + 8.dp),
+                ) {
+                    // Next-version item 10 (S9) + item 18: Neelu stands beside the tip
+                    // bubble on the real artwork, bottom-aligned, never over the text.
+                    // She breathes slowly; waddles when you are behind on water.
+                    Row(Modifier.fillMaxWidth().padding(end = 16.dp), verticalAlignment = Alignment.Bottom) {
+                        // Issue 15: no "Eat anything?" bubble before the first meal of the day.
+                        if (h.kcal_eaten > 0.0) {
+                            Box(Modifier.weight(1f)) { Bubble(bubbleText(h)) }
+                        } else {
+                            Spacer(Modifier.weight(1f))
+                        }
+                        HomeNeelu(
+                            56.dp,
+                            waddle = behindWater,
+                            sleepy = quietEvening || neeluAnim == "sleep",
+                            modifier = Modifier.padding(start = 6.dp, bottom = 2.dp),
+                        )
+                    }
+
+                    Tracker(h, vm, dock)
+
+                    Spacer(Modifier.height(12.dp))
+
+                    // A8 week strip data: the app's existing streak API lights the days.
+                    var weekFlags by remember { mutableStateOf<List<Boolean?>?>(null) }
+                    LaunchedEffect(h.streak, h.date) {
+                        scope.launch(Dispatchers.IO) {
+                            val flags: List<Boolean?>? = try {
+                                val s = vm.api().streak()
+                                val byDate = s.days.associateBy { it.date }
+                                val monday = LocalDate.now()
+                                    .with(java.time.temporal.TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+                                (0..6).map { i -> byDate[monday.plusDays(i.toLong()).toString()]?.lit }
+                            } catch (_: Exception) { null }
+                            withContext(Dispatchers.Main) { weekFlags = flags }
+                        }
+                    }
+                    // Issues 14/16/17: one rotating permission row above the weekly streak.
+                    PermissionRow(vm, p)
+                    WeekStrip(h, weekFlags) { trendsOpen = true }
+
+                    Spacer(Modifier.height(16.dp))
+                }
             }
 
-            // Next-version item 11: one quiet hairline nudge row, near the
-            // calorie area (above the tracker so the hanging mascot can't cover it).
-            Tracker(h, neeluAnim, behindWater, vm)
-
-            // The mascot no longer hangs off the tracker, so the old 150dp
-            // clearance is gone and the action pair fits on one screen.
-            Spacer(Modifier.weight(1f).heightIn(min = 0.dp))
-
-            // A8 week strip data: the app's existing streak API lights the days.
-            var weekFlags by remember { mutableStateOf<List<Boolean?>?>(null) }
-            LaunchedEffect(h.streak, h.date) {
-                scope.launch(Dispatchers.IO) {
-                    val flags: List<Boolean?>? = try {
-                        val s = vm.api().streak()
-                        val byDate = s.days.associateBy { it.date }
-                        val monday = LocalDate.now()
-                            .with(java.time.temporal.TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-                        (0..6).map { i -> byDate[monday.plusDays(i.toLong()).toString()]?.lit }
-                    } catch (_: Exception) { null }
-                    withContext(Dispatchers.Main) { weekFlags = flags }
-                }
-            }
-            // Issues 14/16/17: one rotating permission row above the weekly streak.
-            PermissionRow(vm, p)
-            WeekStrip(h, weekFlags) { trendsOpen = true }
-
-            Spacer(Modifier.height(6.dp))
-            ActionsRow(nav, vm, h)
+            MorDock(
+                night = night,
+                size = dockSize,
+                animate = !reduced,
+                onCamera = {
+                    ScanState.next = false
+                    nav.navigate("camera?slot=$slot")
+                },
+                onVoice = { nav.navigate("nextlog?slot=$slot&mode=voice") },
+                onGallery = {
+                    ScanState.next = false
+                    nav.navigate("camera?slot=$slot&gallery=1")
+                },
+                onType = { nav.navigate("nextlog?slot=$slot&mode=text") },
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
         }
 
         if (trendsOpen) TrendsSheet(h, vm) { trendsOpen = false }
@@ -668,9 +703,8 @@ private fun HomeNeelu(
 @Composable
 private fun Tracker(
     h: dev.mor.app.data.Home,
-    anim: String,
-    glowWater: Boolean,
     vm: dev.mor.app.data.AppVm,
+    metrics: DockMetrics,
 ) {
     val reduced = rememberReducedMotion()
     val fs = if (h2ScreenW() <= 320) 42 else 48
@@ -697,66 +731,66 @@ private fun Tracker(
         Column(
             Modifier
                 .fillMaxWidth()
-                .background(H2TrackerBg, RoundedCornerShape(22.dp))
-                .padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 8.dp),
+                .background(H2TrackerBg, RoundedCornerShape(22.dp)),
         ) {
-            Text(
-                h2fmt(shownK), fontSize = fs.sp,
-                lineHeight = (fs * 0.98f).sp, letterSpacing = (fs * -0.03f).sp,
-                color = H2Ink, fontFamily = FontFamily.Serif,
-                style = TextStyle(fontFeatureSettings = "tnum"),
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                if (h.kcal_eaten > h.kcal_target)
-                    "of ${h2fmt(h.kcal_target)} kcal, over by ${h2fmt(h.kcal_eaten - h.kcal_target)}"
-                else
-                    "of ${h2fmt(h.kcal_target)} kcal, ${h2fmt(h.kcal_target - h.kcal_eaten)} left",
-                fontSize = 12.5.sp, color = H2Ink2, fontFamily = FontFamily.Default,
-            )
-            Spacer(Modifier.height(8.dp))
+            Column(Modifier.padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 8.dp)) {
+                Text(
+                    h2fmt(shownK), fontSize = fs.sp,
+                    lineHeight = (fs * 0.98f).sp, letterSpacing = (fs * -0.03f).sp,
+                    color = H2Ink, fontFamily = FontFamily.Serif,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    if (h.kcal_eaten > h.kcal_target)
+                        "of ${h2fmt(h.kcal_target)} kcal, over by ${h2fmt(h.kcal_eaten - h.kcal_target)}"
+                    else
+                        "of ${h2fmt(h.kcal_target)} kcal, ${h2fmt(h.kcal_target - h.kcal_eaten)} left",
+                    fontSize = 12.5.sp, color = H2Ink2, fontFamily = FontFamily.Default,
+                )
+                Spacer(Modifier.height(8.dp))
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(H2Line),
+                ) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth(barFrac)
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(H2Teal),
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                MacroDialRow(h, vm, reduced)
+                Spacer(Modifier.height(8.dp))
+            }
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .height(6.dp)
-                    .clip(RoundedCornerShape(3.dp))
-                    .background(H2Line),
-            ) {
-                Box(
-                    Modifier
-                        .fillMaxWidth(barFrac)
-                        .height(6.dp)
-                        .clip(RoundedCornerShape(3.dp))
-                        .background(H2Teal),
-                )
-            }
-            Spacer(Modifier.height(8.dp))
-            // Next-version item 9: the three gauge tiles (Donut variant).
-            MacroDonutRow(h, vm)
-            Spacer(Modifier.height(6.dp))
-            // W2: the second line — one segment per glass goal, then the caption.
-            // Item 18: behind on water, the card answers with a soft gold glow.
-            val glow by animateFloatAsState(
-                if (glowWater) 1f else 0f, tween(900), label = "waterGlow",
+                    .padding(horizontal = 24.dp)
+                    .height(1.dp)
+                    .background(Color(0xFFD8D2C2)),
             )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                repeat(h.water_goal.coerceAtLeast(1)) { i ->
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .height(5.dp)
-                            .clip(RoundedCornerShape(2.5.dp))
-                            .background(
-                                if (i < h.water) H2WaterSeg
-                                else H2WaterEmpty.copy(alpha = 0.22f + 0.5f * glow),
-                            ),
-                    )
-                }
-            }
-            Spacer(Modifier.height(4.dp))
-            Text(
-                "Water, ${h.water} of ${h.water_goal} glasses",
-                fontSize = 12.sp, color = H2Ink2, fontFamily = FontFamily.Default,
+            WaterTracker(
+                count = h.water,
+                goal = h.water_goal,
+                mlPerGlass = 250,
+                metrics = metrics,
+                reduced = reduced,
+                onAdd = {
+                    try {
+                        val j = vm.api().water(mapOf("delta" to 1))
+                        vm.refreshHome()
+                        j.glasses
+                    } catch (e: Exception) {
+                        null
+                    }
+                },
+                onFailure = { vm.showSnack("Couldn't save water. Try again.", true) },
             )
         }
     }

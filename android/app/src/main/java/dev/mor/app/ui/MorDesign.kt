@@ -63,4 +63,5 @@ val MorInter = FontFamily(
     Font(R.font.inter_400, FontWeight.Normal),
     Font(R.font.inter_500, FontWeight.Medium),
     Font(R.font.inter_600, FontWeight.SemiBold),
+    Font(R.font.inter_bold, FontWeight.Bold),
 )
