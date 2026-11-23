@@ -1,6 +1,7 @@
 package dev.mor.app.ui.home.water
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
@@ -11,6 +12,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -54,6 +57,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -63,6 +67,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.mor.app.R
@@ -89,17 +94,23 @@ private val WaterAdd = Color(0xFF2F5D62)
 
 private val mlFormat = NumberFormat.getIntegerInstance(Locale("en", "IN"))
 
+enum class WaterLayout { Default, TodayCard }
+
 @Composable
 fun WaterTracker(
     count: Int,
     goal: Int,
     mlPerGlass: Int,
     metrics: DockMetrics,
+    layout: WaterLayout = WaterLayout.Default,
     reduced: Boolean,
     onAdd: suspend () -> Int?,
     onFailure: () -> Unit,
 ) {
+    val today = layout == WaterLayout.TodayCard
     val goalSafe = goal.coerceAtLeast(1)
+    val title = stringResource(R.string.home_water)
+    val addDescription = stringResource(R.string.home_cd_add_water)
     var shown by remember { mutableIntStateOf(count.coerceIn(0, goalSafe)) }
     var busy by remember { mutableStateOf(false) }
     val levels = remember(goalSafe) {
@@ -179,126 +190,260 @@ fun WaterTracker(
     }
 
     val canAdd = !busy && shown < goalSafe
-    val countText = buildAnnotatedString {
-        withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = WaterTitle)) {
-            append(shown.toString())
+    val countText = if (today) {
+        val raw = stringResource(R.string.home_water_count_slash, shown, goalSafe)
+        val cut = raw.indexOf('/').let { if (it < 0) raw.length else it }
+        buildAnnotatedString {
+            withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = Color(0xFF2C7590))) {
+                append(raw.substring(0, cut))
+            }
+            append(raw.substring(cut))
         }
-        append(
-            if (metrics.showMlInCount) {
-                " of $goalSafe · ${mlFormat.format(shown * mlPerGlass)} ml"
-            } else {
-                " of $goalSafe glasses"
-            },
-        )
+    } else {
+        buildAnnotatedString {
+            withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = WaterTitle)) {
+                append(shown.toString())
+            }
+            append(
+                if (metrics.showMlInCount) {
+                    " of $goalSafe · ${mlFormat.format(shown * mlPerGlass)} ml"
+                } else {
+                    " of $goalSafe glasses"
+                },
+            )
+        }
     }
     val footer = if (shown >= goalSafe) {
         "Goal met — nicely done"
     } else {
         "${mlFormat.format(shown * mlPerGlass)} ml today"
     }
+    val waterDescription = stringResource(R.string.home_cd_water, shown, goalSafe)
 
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(
-                start = metrics.waterSide,
-                end = metrics.waterSide,
-                top = metrics.waterTop,
-                bottom = metrics.waterBottom,
-            )
-            .semantics(mergeDescendants = true) {
-                contentDescription =
-                    "Water, $shown of $goalSafe glasses, ${shown * mlPerGlass} millilitres"
-                customActions = listOf(
-                    CustomAccessibilityAction("Add a glass") {
-                        if (canAdd) {
-                            startAdd()
-                            true
-                        } else {
-                            false
-                        }
-                    },
-                )
-            },
-    ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-            Text(
-                "Water",
-                fontSize = metrics.waterTitle,
-                fontWeight = FontWeight.Bold,
-                color = WaterTitle,
-                fontFamily = MorInter,
-            )
-            Spacer(Modifier.weight(1f))
-            Text(
-                countText,
-                fontSize = metrics.waterCount,
-                color = WaterCountInk,
-                fontFamily = MorInter,
-                maxLines = 1,
-                modifier = Modifier.graphicsLayer {
-                    scaleX = countBump.value
-                    scaleY = countBump.value
-                },
-            )
-        }
-        Spacer(Modifier.height(metrics.waterHeaderGap))
-        Row(
-            Modifier.fillMaxWidth().height(48.dp),
-            verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.spacedBy(metrics.glassGap),
-        ) {
-            repeat(goalSafe) { index ->
-                Box(
-                    Modifier.width(metrics.glassW).height(metrics.glassH),
-                    contentAlignment = Alignment.TopCenter,
-                ) {
-                    Canvas(
-                        Modifier.fillMaxSize().graphicsLayer {
-                            scaleX = pops[index].value
-                            scaleY = pops[index].value
+    if (today) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .semantics(mergeDescendants = true) {
+                    contentDescription = waterDescription
+                    customActions = listOf(
+                        CustomAccessibilityAction(addDescription) {
+                            if (canAdd) { startAdd(); true } else false
                         },
+                    )
+                },
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(
+                        title, fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                        color = WaterTitle, fontFamily = MorInter,
+                    )
+                    Spacer(Modifier.width(7.dp))
+                    Text(
+                        countText, fontSize = 18.sp,
+                        color = Color(0xFF2C7590), fontFamily = MorInter,
+                        modifier = Modifier.graphicsLayer {
+                            scaleX = countBump.value
+                            scaleY = countBump.value
+                        },
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                AddWaterPill(
+                    enabled = canAdd,
+                    atGoal = shown >= goalSafe,
+                    description = addDescription,
+                    onClick = { startAdd() },
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(
+                Modifier.fillMaxWidth().height(44.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.Bottom,
+            ) {
+                repeat(goalSafe) { index ->
+                    Box(
+                        Modifier.weight(1f).height(44.dp),
+                        contentAlignment = Alignment.TopCenter,
                     ) {
-                        drawGlass(
-                            level = levels[index].value,
-                            wavePhase = if (reduced) 0f else wavePhase,
-                            rim = if (metrics.size == DockSize.Narrow) 2.dp else 3.dp,
-                            crest = metrics.waveCrest,
-                        )
-                    }
-                    if (dropIndex == index) {
-                        val p = dropProgress.value
-                        val y = -34f + 54f * p
-                        val alpha = when {
-                            p < 0.15f -> p / 0.15f
-                            p > 0.85f -> (1f - p) / 0.15f
-                            else -> 1f
+                        Canvas(
+                            Modifier.fillMaxSize().graphicsLayer {
+                                scaleX = pops[index].value
+                                scaleY = pops[index].value
+                            },
+                        ) {
+                            drawGlass(
+                                level = levels[index].value,
+                                wavePhase = if (reduced) 0f else wavePhase,
+                                rim = if (metrics.size == DockSize.Narrow) 2.dp else 3.dp,
+                                crest = metrics.waveCrest,
+                            )
                         }
-                        Box(
-                            Modifier
-                                .offset(y = y.dp)
-                                .size(9.dp, 12.dp)
-                                .graphicsLayer { this.alpha = alpha }
-                                .background(WaterDrop, RoundedCornerShape(50)),
-                        )
+                        if (dropIndex == index) {
+                            val p = dropProgress.value
+                            val y = -34f + 54f * p
+                            val alpha = when {
+                                p < 0.15f -> p / 0.15f
+                                p > 0.85f -> (1f - p) / 0.15f
+                                else -> 1f
+                            }
+                            Box(
+                                Modifier
+                                    .offset(y = y.dp)
+                                    .size(9.dp, 12.dp)
+                                    .graphicsLayer { this.alpha = alpha }
+                                    .background(WaterDrop, RoundedCornerShape(50)),
+                            )
+                        }
                     }
                 }
             }
-            Spacer(Modifier.weight(1f))
-            AddWaterButton(
-                metrics = metrics,
-                alpha = if (shown >= goalSafe) 0.35f else 1f,
-                enabled = canAdd,
-                onClick = { startAdd() },
-            )
-        }
-        if (metrics.showFooter) {
             Spacer(Modifier.height(14.dp))
             Text(
-                footer,
-                fontSize = 13.sp,
-                color = WaterFooter,
-                fontFamily = MorInter,
+                footer, fontSize = 13.sp, color = WaterFooter, fontFamily = MorInter,
+            )
+        }
+    } else {
+        val padSide = metrics.waterSide
+        val padTop = metrics.waterTop
+        val padBottom = metrics.waterBottom
+        val rowHeight = 48.dp
+        val rowGap = Arrangement.spacedBy(metrics.glassGap)
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(start = padSide, end = padSide, top = padTop, bottom = padBottom)
+                .semantics(mergeDescendants = true) {
+                    contentDescription = waterDescription
+                    customActions = listOf(
+                        CustomAccessibilityAction(addDescription) {
+                            if (canAdd) { startAdd(); true } else false
+                        },
+                    )
+                },
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                Text(
+                    title, fontSize = metrics.waterTitle, fontWeight = FontWeight.Bold,
+                    color = WaterTitle, fontFamily = MorInter,
+                )
+                Spacer(Modifier.weight(1f))
+                Text(
+                    countText, fontSize = metrics.waterCount, color = WaterCountInk,
+                    fontFamily = MorInter, maxLines = 1,
+                    modifier = Modifier.graphicsLayer {
+                        scaleX = countBump.value
+                        scaleY = countBump.value
+                    },
+                )
+            }
+            Spacer(Modifier.height(metrics.waterHeaderGap))
+            Row(
+                Modifier.fillMaxWidth().height(rowHeight),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = rowGap,
+            ) {
+                repeat(goalSafe) { index ->
+                    Box(
+                        Modifier.width(metrics.glassW).height(metrics.glassH),
+                        contentAlignment = Alignment.TopCenter,
+                    ) {
+                        Canvas(
+                            Modifier.fillMaxSize().graphicsLayer {
+                                scaleX = pops[index].value
+                                scaleY = pops[index].value
+                            },
+                        ) {
+                            drawGlass(
+                                level = levels[index].value,
+                                wavePhase = if (reduced) 0f else wavePhase,
+                                rim = if (metrics.size == DockSize.Narrow) 2.dp else 3.dp,
+                                crest = metrics.waveCrest,
+                            )
+                        }
+                        if (dropIndex == index) {
+                            val p = dropProgress.value
+                            val y = -34f + 54f * p
+                            val alpha = when {
+                                p < 0.15f -> p / 0.15f
+                                p > 0.85f -> (1f - p) / 0.15f
+                                else -> 1f
+                            }
+                            Box(
+                                Modifier
+                                    .offset(y = y.dp)
+                                    .size(9.dp, 12.dp)
+                                    .graphicsLayer { this.alpha = alpha }
+                                    .background(WaterDrop, RoundedCornerShape(50)),
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                AddWaterButton(
+                    addW = metrics.addW,
+                    addH = metrics.addH,
+                    addRadius = metrics.addRadius,
+                    alpha = if (shown >= goalSafe) 0.35f else 1f,
+                    enabled = canAdd,
+                    contentDescription = addDescription,
+                    onClick = { startAdd() },
+                )
+            }
+            if (metrics.showFooter) {
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    footer, fontSize = 13.sp, color = WaterFooter, fontFamily = MorInter,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AddWaterPill(
+    enabled: Boolean,
+    atGoal: Boolean,
+    description: String,
+    onClick: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by androidx.compose.animation.core.animateFloatAsState(
+        if (pressed) 0.94f else 1f,
+        androidx.compose.animation.core.tween(120),
+        label = "waterPillPress",
+    )
+    Box(
+        Modifier
+            .height(40.dp)
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .alpha(if (atGoal) 0.35f else 1f)
+            .clip(RoundedCornerShape(20.dp))
+            .background(WaterAdd)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .semantics { contentDescription = description }
+            .padding(horizontal = 16.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                painterResource(R.drawable.ic_add), null,
+                tint = Color(0xFFF8F4E9), modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                stringResource(R.string.home_add_water), fontFamily = MorInter,
+                fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                color = Color(0xFFF8F4E9), maxLines = 1,
             )
         }
     }
@@ -306,9 +451,12 @@ fun WaterTracker(
 
 @Composable
 private fun AddWaterButton(
-    metrics: DockMetrics,
+    addW: Dp,
+    addH: Dp,
+    addRadius: Dp,
     alpha: Float,
     enabled: Boolean,
+    contentDescription: String,
     onClick: () -> Unit,
 ) {
     Box(
@@ -316,18 +464,18 @@ private fun AddWaterButton(
             .size(48.dp)
             .alpha(alpha)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = "Add a glass of water" },
+            .semantics { this.contentDescription = contentDescription },
         contentAlignment = Alignment.Center,
     ) {
         Box(
             Modifier
-                .size(metrics.addW, metrics.addH)
+                .size(addW, addH)
                 .drawBehind {
                     drawRoundRect(
                         color = WaterAdd,
                         topLeft = Offset.Zero,
                         size = size,
-                        cornerRadius = CornerRadius(metrics.addRadius.toPx()),
+                        cornerRadius = CornerRadius(addRadius.toPx()),
                         style = Stroke(
                             width = 1.5.dp.toPx(),
                             pathEffect = PathEffect.dashPathEffect(

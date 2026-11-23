@@ -1,5 +1,6 @@
 package dev.mor.app
 
+import android.content.Intent
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings
@@ -82,6 +83,8 @@ object LaunchState {
     val destinationReady = MutableStateFlow(false)
     /** True once the splash iris has finished. The door fades its tap pill in after this. */
     val splashGone = MutableStateFlow(false)
+    /** One-shot deep link from the W3 widget: home or camera?slot=… */
+    val pendingRoute = MutableStateFlow<String?>(null)
 }
 
 private const val MAX_SPLASH_MS = 1_200L
@@ -96,9 +99,10 @@ class MainActivity : ComponentActivity() {
         // black mark, Theme.Mor.Starting) holds until the destination is ready.
         val splash = installSplashScreen()
         super.onCreate(savedInstanceState)
+        LaunchState.pendingRoute.value = intent?.getStringExtra("mor_route")
         // Item 7 (final-build package): draw edge-to-edge once, centrally.
         enableEdgeToEdge()
-        vm.init(ServerStore(applicationContext))
+        vm.init(ServerStore(applicationContext), applicationContext)
         lifecycleScope.launch(Dispatchers.Default) { PoseArt.decodeAllAsync(applicationContext) }
 
         val start = SystemClock.uptimeMillis()
@@ -131,6 +135,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        LaunchState.pendingRoute.value = intent.getStringExtra("mor_route")
     }
 
     /** The mark fades and shrinks (300 ms), then the cream closes to a point at

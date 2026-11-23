@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- W3 card, light. Corner radius matches system_app_widget_background_radius on API 31+. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#FBF6EA" />
+    <corners android:radius="26dp" />
+</shape>

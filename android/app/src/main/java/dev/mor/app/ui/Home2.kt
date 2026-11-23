@@ -1,6 +1,15 @@
 package dev.mor.app.ui
 
 import android.Manifest
+import dev.mor.app.widget.MorWidgetReceiver
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.Lifecycle
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.DisposableEffect
+import android.content.ComponentName
+import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -77,6 +86,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -101,11 +111,16 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
@@ -125,12 +140,13 @@ import dev.mor.app.data.Notif
 import dev.mor.app.data.Profile
 import dev.mor.app.data.friendlyErr
 import dev.mor.app.data.relevantSlot
-import dev.mor.app.ui.home.MacroDialRow
+import dev.mor.app.ui.home.KcalRing
 import dev.mor.app.ui.home.dock.DockMetrics
 import dev.mor.app.ui.home.dock.DockSize
 import dev.mor.app.ui.home.dock.MorDock
 import dev.mor.app.ui.home.dock.dockMetrics
 import dev.mor.app.ui.home.dock.dockSizeFor
+import dev.mor.app.ui.home.water.WaterLayout
 import dev.mor.app.ui.home.water.WaterTracker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -229,7 +245,6 @@ fun HomeScreen2(nav: NavController, vm: AppVm) {
         vm.refreshProfile()
         vm.refreshHome()
     }
-    // v4 #1: release the launch splash once today's totals are on screen.
     LaunchedEffect(home, profile) {
         if (home != null && profile != null) LaunchState.destinationReady.value = true
     }
@@ -237,6 +252,8 @@ fun HomeScreen2(nav: NavController, vm: AppVm) {
     var trendsOpen by remember { mutableStateOf(false) }
     var notesOpen by remember { mutableStateOf(false) }
     var profileOpen by remember { mutableStateOf(false) }
+    var avatarCenter by remember { mutableStateOf(Offset(297f, 58f)) }
+    val scope = rememberCoroutineScope()
 
     if (home == null || profile == null) {
         Box(Modifier.fillMaxSize().background(H2Cream), contentAlignment = Alignment.Center) {
@@ -246,8 +263,8 @@ fun HomeScreen2(nav: NavController, vm: AppVm) {
     }
     val h = home!!
     val p = profile!!
-    // A6 mood: night sleeps, an empty plate begs, over thinks it over,
-    // goal day dances, otherwise a friendly wave.
+    val nowHour = java.time.LocalTime.now().hour
+    val behindWater = nowHour in 14..20 && h.water < h.water_goal
     val neeluAnim = when {
         h.state == "night" -> "sleep"
         h.kcal_eaten <= 0.0 -> "hungry"
@@ -255,150 +272,63 @@ fun HomeScreen2(nav: NavController, vm: AppVm) {
         h.state == "goal" -> "dance"
         else -> "wave"
     }
+    val slot = relevantSlot(p.meal_times)
+    val reduced = rememberReducedMotion()
+    val pendingRoute by LaunchState.pendingRoute.collectAsState()
+    LaunchedEffect(pendingRoute) {
+        val route = pendingRoute ?: return@LaunchedEffect
+        if (route.startsWith("camera?")) nav.navigate(route)
+        LaunchState.pendingRoute.value = null
+    }
 
-    // Part G: system back closes the top overlay first, then leaves the app.
-    BackHandler(enabled = profileOpen || trendsOpen || notesOpen) {
-        when {
-            profileOpen -> profileOpen = false
-            trendsOpen -> trendsOpen = false
-            notesOpen -> notesOpen = false
+    var weekFlags by remember { mutableStateOf<List<Boolean?>?>(null) }
+    LaunchedEffect(h.streak, h.date) {
+        scope.launch(Dispatchers.IO) {
+            val flags: List<Boolean?>? = try {
+                val s = vm.api().streak()
+                val byDate = s.days.associateBy { it.date }
+                val monday = LocalDate.now()
+                    .with(java.time.temporal.TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+                (0..6).map { i -> byDate[monday.plusDays(i.toLong()).toString()]?.lit }
+            } catch (_: Exception) { null }
+            withContext(Dispatchers.Main) { weekFlags = flags }
         }
     }
 
-    var avatarCenter by remember { mutableStateOf(Offset(297f, 58f)) }
-    val scope = rememberCoroutineScope()
-
-    // Item 7: content starts at the status-bar inset + 8dp; the day/night
-    // gradient draws full-bleed behind the system bars (item 12): 06:00–18:59
-    // morning cream, from 19:00 dusk plum. Status-bar icons flip with it.
-    val night = rememberIsNight()
-    val onBg = if (night) NightOnBackground else DayOnBackground
-    // Item 18 states: behind on water by afternoon, nothing logged late evening.
-    val nowHour = java.time.LocalTime.now().hour
-    val behindWater = nowHour in 14..20 && h.water < h.water_goal
-    val quietEvening = (nowHour >= 21 || nowHour < 5) && h.kcal_eaten <= 0.0
-    val slot = relevantSlot(p.meal_times)
-    val reduced = rememberReducedMotion()
-    MorScreen(dark = night, background = { HomeBackground(night, dim = quietEvening) }) {
+    MorScreen(dark = false, background = { HomeBackground() }) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val dockSize = dockSizeFor(maxWidth.value.roundToInt(), maxHeight.value.roundToInt())
             val dock = dockMetrics(dockSize)
+            val dockClearance = dock.totalHeight - dock.dockTop + 16.dp
             Column(Modifier.fillMaxSize()) {
-                Spacer(Modifier.height(4.dp))
-                // A2: top bar, 68 tall, side padding 16. Pinned above the scroll.
-                Row(
-                    Modifier.fillMaxWidth().padding(16.dp, 0.dp).height(60.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                H1Header(
+                    h = h,
+                    onProfile = { profileOpen = true },
+                    onNotes = { notesOpen = true },
+                    onAvatar = { avatarCenter = it },
+                )
+                BoxWithConstraints(
+                    Modifier.weight(1f).fillMaxWidth().padding(bottom = dockClearance)
                 ) {
-                    Column {
-                        Text(
-                            LocalDate.now().dayOfWeek
-                                .getDisplayName(java.time.format.TextStyle.FULL, Locale.ENGLISH).uppercase(),
-                            fontSize = 12.sp, letterSpacing = (12 * 0.08).sp,
-                            color = onBg.dayLabel, fontFamily = FontFamily.Default,
-                        )
-                        Text(
-                            greetingFor(), fontSize = 22.sp, lineHeight = (22 * 1.15).sp,
-                            color = onBg.greeting, fontFamily = FontFamily.Serif,
-                        )
-                    }
-                    Spacer(Modifier.weight(1f))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        val aInter = remember { MutableInteractionSource() }
-                        val aScale = h2PressScale(aInter)
-                        Box(
-                            Modifier
-                                .size(46.dp)
-                                .graphicsLayer { scaleX = aScale; scaleY = aScale }
-                                .background(H2IconBtnBg, CircleShape)
-                                .border(1.dp, H2Border, CircleShape)
-                                .onGloballyPositioned { avatarCenter = it.boundsInRoot().center }
-                                .clickable(
-                                    interactionSource = aInter, indication = null,
-                                ) { profileOpen = true },
-                            contentAlignment = Alignment.Center,
+                    val viewportHeight = maxHeight
+                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = viewportHeight),
+                            verticalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Icon(
-                                painterResource(R.drawable.ic_person_line), null,
-                                tint = H2Teal, modifier = Modifier.size(24.dp),
-                            )
-                        }
-                        val bInter = remember { MutableInteractionSource() }
-                        val bScale = h2PressScale(bInter)
-                        Box(
-                            Modifier
-                                .size(46.dp)
-                                .graphicsLayer { scaleX = bScale; scaleY = bScale }
-                                .background(H2IconBtnBg, CircleShape)
-                                .border(1.dp, H2Border, CircleShape)
-                                .clickable(
-                                    interactionSource = bInter, indication = null,
-                                ) { notesOpen = true },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                painterResource(R.drawable.ic_bell), null,
-                                tint = H2Teal, modifier = Modifier.size(22.dp),
-                            )
-                            if (h.unread > 0) UnreadBadge(h.unread, Modifier.align(Alignment.TopEnd))
+                            TodayCard(h, neeluAnim, behindWater, dock, vm)
+                            Column {
+                                NotificationNudgeRow()
+                                QuietStreak(h, weekFlags) { trendsOpen = true }
+                            }
                         }
                     }
-                }
-
-                // Everything between the pinned header and the pinned dock scrolls.
-                Column(
-                    Modifier
-                        .weight(1f)
-                        .verticalScroll(rememberScrollState())
-                        .navigationBarsPadding()
-                        .padding(bottom = dock.totalHeight + 8.dp),
-                ) {
-                    // Next-version item 10 (S9) + item 18: Neelu stands beside the tip
-                    // bubble on the real artwork, bottom-aligned, never over the text.
-                    // She breathes slowly; waddles when you are behind on water.
-                    Row(Modifier.fillMaxWidth().padding(end = 16.dp), verticalAlignment = Alignment.Bottom) {
-                        // Issue 15: no "Eat anything?" bubble before the first meal of the day.
-                        if (h.kcal_eaten > 0.0) {
-                            Box(Modifier.weight(1f)) { Bubble(bubbleText(h)) }
-                        } else {
-                            Spacer(Modifier.weight(1f))
-                        }
-                        HomeNeelu(
-                            56.dp,
-                            waddle = behindWater,
-                            sleepy = quietEvening || neeluAnim == "sleep",
-                            modifier = Modifier.padding(start = 6.dp, bottom = 2.dp),
-                        )
-                    }
-
-                    Tracker(h, vm, dock)
-
-                    Spacer(Modifier.height(12.dp))
-
-                    // A8 week strip data: the app's existing streak API lights the days.
-                    var weekFlags by remember { mutableStateOf<List<Boolean?>?>(null) }
-                    LaunchedEffect(h.streak, h.date) {
-                        scope.launch(Dispatchers.IO) {
-                            val flags: List<Boolean?>? = try {
-                                val s = vm.api().streak()
-                                val byDate = s.days.associateBy { it.date }
-                                val monday = LocalDate.now()
-                                    .with(java.time.temporal.TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-                                (0..6).map { i -> byDate[monday.plusDays(i.toLong()).toString()]?.lit }
-                            } catch (_: Exception) { null }
-                            withContext(Dispatchers.Main) { weekFlags = flags }
-                        }
-                    }
-                    // Issues 14/16/17: one rotating permission row above the weekly streak.
-                    PermissionRow(vm, p)
-                    WeekStrip(h, weekFlags) { trendsOpen = true }
-
-                    Spacer(Modifier.height(16.dp))
                 }
             }
 
             MorDock(
-                night = night,
                 size = dockSize,
                 animate = !reduced,
                 onCamera = {
@@ -418,6 +348,346 @@ fun HomeScreen2(nav: NavController, vm: AppVm) {
         if (trendsOpen) TrendsSheet(h, vm) { trendsOpen = false }
         if (notesOpen) NotesSheet(nav, vm) { notesOpen = false }
         ProfileOverlay(profileOpen, avatarCenter, nav, vm, h, p) { profileOpen = false }
+    }
+}
+
+private fun moodLine(h: dev.mor.app.data.Home): Int? = when {
+    h.kcal_eaten <= 0.0 -> null
+    h.kcal_eaten > h.kcal_target -> R.string.home_mood_over
+    else -> R.string.home_mood_on_track
+}
+
+@Composable
+private fun H1Header(
+    h: dev.mor.app.data.Home,
+    onProfile: () -> Unit,
+    onNotes: () -> Unit,
+    onAvatar: (Offset) -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    LocalDate.now().dayOfWeek
+                        .getDisplayName(java.time.format.TextStyle.FULL, Locale.ENGLISH).uppercase(),
+                    fontSize = 11.sp,
+                    letterSpacing = 1.76.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Color(0xFFA37419),
+                    fontFamily = MorInter,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    greetingFor(),
+                    fontSize = 27.sp,
+                    lineHeight = 31.sp,
+                    color = Color(0xFF142027),
+                    fontFamily = Newsreader,
+                )
+                moodLine(h)?.let { mood ->
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        stringResource(mood),
+                        fontSize = 15.sp,
+                        fontStyle = FontStyle.Italic,
+                        color = Color(0xFF142027).copy(alpha = 0.78f),
+                        fontFamily = Newsreader,
+                    )
+                }
+            }
+            Spacer(Modifier.width(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                H1CircleButton(
+                    R.drawable.ic_person_line,
+                    stringResource(R.string.home_cd_profile),
+                    onProfile,
+                    onAvatar,
+                )
+                Box {
+                    H1CircleButton(
+                        R.drawable.ic_bell,
+                        if (h.unread > 0) "Notifications, ${h.unread} unread"
+                        else stringResource(R.string.home_cd_notifications),
+                        onNotes,
+                        null,
+                    )
+                    if (h.unread > 0) UnreadBadge(h.unread, Modifier.align(Alignment.TopEnd))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun H1CircleButton(
+    icon: Int,
+    description: String,
+    onClick: () -> Unit,
+    onPosition: ((Offset) -> Unit)?,
+) {
+    Box(
+        Modifier
+            .size(40.dp)
+            .clip(CircleShape)
+            .border(1.5.dp, Color(0x40142027), CircleShape)
+            .clickable(onClick = onClick)
+            .semantics { contentDescription = description }
+            .then(
+                if (onPosition != null) {
+                    Modifier.onGloballyPositioned { onPosition(it.boundsInRoot().center) }
+                } else Modifier,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painterResource(icon), null,
+            tint = Color(0xFF142027),
+            modifier = Modifier.size(20.dp),
+        )
+    }
+}
+
+@Composable
+private fun TodayCard(
+    h: dev.mor.app.data.Home,
+    neeluAnim: String,
+    behindWater: Boolean,
+    metrics: DockMetrics,
+    vm: AppVm,
+) {
+    val reduced = rememberReducedMotion()
+    val over = h.kcal_eaten > h.kcal_target
+    val big = if (over) h.kcal_eaten - h.kcal_target else h.kcal_left
+    val bigSize = if (LocalConfiguration.current.fontScale > 1.15f) 40.sp else 46.sp
+    val shape = RoundedCornerShape(28.dp)
+
+    Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 18.dp)) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .shadow(
+                    8.dp,
+                    shape,
+                    ambientColor = Color(0x146E501E),
+                    spotColor = Color(0x146E501E),
+                )
+                .background(Color(0xFFFFFBF3), shape)
+                .border(1.dp, Color(0xFFE8DCC6), shape)
+                .padding(20.dp),
+        ) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(18.dp),
+            ) {
+                KcalRing(h.kcal_eaten, h.kcal_target) {
+                    HomeNeelu(
+                        68.dp,
+                        waddle = behindWater,
+                        sleepy = neeluAnim == "sleep",
+                        modifier = Modifier.offset(y = 2.dp),
+                    )
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        h2fmt(big),
+                        fontSize = bigSize,
+                        lineHeight = (bigSize.value * 0.95f).sp,
+                        letterSpacing = (-0.01f * bigSize.value).sp,
+                        fontWeight = FontWeight.Medium,
+                        color = if (over) Color(0xFF8A3F1F) else Color(0xFF12363C),
+                        fontFamily = Newsreader,
+                    )
+                    Spacer(Modifier.height(5.dp))
+                    Text(
+                        stringResource(if (over) R.string.home_kcal_over else R.string.home_kcal_left),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color(0xFF2F5D62),
+                        fontFamily = MorInter,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        if (h.kcal_eaten <= 0.0) {
+                            stringResource(R.string.home_nothing_logged)
+                        } else {
+                            stringResource(
+                                R.string.home_eaten_of,
+                                h2fmt(h.kcal_eaten),
+                                h2fmt(h.kcal_target),
+                            )
+                        },
+                        fontSize = 13.sp,
+                        color = Color(0xFF6B5E4E),
+                        fontFamily = MorInter,
+                    )
+                }
+            }
+            Spacer(Modifier.height(18.dp))
+            H1Divider()
+            Spacer(Modifier.height(18.dp))
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                MacroColumn(
+                    R.string.home_macro_protein,
+                    h.macros.eaten.protein_g,
+                    h.macros.goal.protein_g,
+                    Color(0xFF3E5F8A),
+                    Modifier.weight(1f),
+                )
+                MacroColumn(
+                    R.string.home_macro_carbs,
+                    h.macros.eaten.carbs_g,
+                    h.macros.goal.carbs_g,
+                    Color(0xFFC9A227),
+                    Modifier.weight(1f),
+                )
+                MacroColumn(
+                    R.string.home_macro_fat,
+                    h.macros.eaten.fat_g,
+                    h.macros.goal.fat_g,
+                    Color(0xFF1D6F64),
+                    Modifier.weight(1f),
+                )
+            }
+            Spacer(Modifier.height(18.dp))
+            H1Divider()
+            Spacer(Modifier.height(18.dp))
+            WaterTracker(
+                count = h.water,
+                goal = h.water_goal,
+                mlPerGlass = 250,
+                metrics = metrics,
+                layout = WaterLayout.TodayCard,
+                reduced = reduced,
+                onAdd = {
+                    try {
+                        val j = vm.api().water(mapOf("delta" to 1))
+                        vm.refreshHome()
+                        j.glasses
+                    } catch (e: Exception) {
+                        null
+                    }
+                },
+                onFailure = { vm.showSnack("Couldn't save water. Try again.", true) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun H1Divider() {
+    Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFFE4DBC8)))
+}
+
+@Composable
+private fun MacroColumn(
+    label: Int,
+    eaten: Double,
+    goal: Double,
+    color: Color,
+    modifier: Modifier,
+) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            stringResource(label),
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = color,
+            fontFamily = MorInter,
+        )
+        Spacer(Modifier.height(4.dp))
+        val raw = stringResource(R.string.home_macro_value, eaten.roundToInt(), goal.roundToInt())
+        val cut = raw.indexOf(" / ").let { if (it < 0) raw.length else it }
+        Text(
+            buildAnnotatedString {
+                withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = Color(0xFF1F1A14))) {
+                    append(raw.substring(0, cut))
+                }
+                append(raw.substring(cut))
+            },
+            fontSize = 14.sp,
+            color = Color(0xFF5B5246),
+            fontFamily = MorInter,
+        )
+        Spacer(Modifier.height(7.dp))
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(4.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(Color(0xFFE7DFCC)),
+        ) {
+            val fraction = if (goal > 0.0) (eaten / goal).coerceIn(0.0, 1.0).toFloat() else 0f
+            Box(
+                Modifier
+                    .fillMaxWidth(fraction)
+                    .fillMaxHeight()
+                    .background(color),
+            )
+        }
+    }
+}
+
+@Composable
+private fun QuietStreak(
+    h: dev.mor.app.data.Home,
+    weekFlags: List<Boolean?>?,
+    onOpen: () -> Unit,
+) {
+    val todayIdx = (LocalDate.now().dayOfWeek.value + 6) % 7
+    val loggedToday = h.meals.values.any { it.logged }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 24.dp, end = 24.dp, top = 16.dp)
+            .clickable(onClick = onOpen),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            pluralStringResource(R.plurals.home_streak_days, h.streak, h.streak),
+            fontSize = 13.sp,
+            color = Color(0xFF142027),
+            fontFamily = MorInter,
+        )
+        Spacer(Modifier.weight(1f))
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            (0..6).forEach { i ->
+                val flag = weekFlags?.getOrNull(i)
+                val today = i == todayIdx
+                val done = if (today && flag == null) loggedToday else flag == true
+                Box(
+                    Modifier.size(if (today) 10.dp else 7.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    when {
+                        done -> Box(
+                            Modifier.fillMaxSize().clip(CircleShape).background(Color(0xFF0F5560)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                painterResource(R.drawable.ic_tick), null,
+                                tint = Color.White, modifier = Modifier.size(if (today) 11.dp else 8.dp),
+                            )
+                        }
+                        today -> Box(Modifier.fillMaxSize().border(1.5.dp, Color(0xFFA37419), CircleShape))
+                        else -> Box(Modifier.fillMaxSize().clip(CircleShape).background(Color(0x4D142027)))
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.weight(1f))
+        Text(
+            stringResource(R.string.home_trends),
+            fontSize = 13.sp,
+            color = Color(0xFF0F5560),
+            fontFamily = MorInter,
+        )
     }
 }
 
@@ -571,74 +841,25 @@ private fun ReminderNudgeCard(vm: AppVm, p: dev.mor.app.data.Profile) {
         }
     }
 }
-private fun bubbleText(h: dev.mor.app.data.Home): String = when {
-    h.kcal_eaten <= 0.0 -> "Eaten anything lately? Add a meal."
-    h.kcal_eaten > h.kcal_target -> "Over today. Tomorrow's a fresh plate."
-    else -> "${h2fmt(h.kcal_target - h.kcal_eaten)} kcal left today. Nice going."
-}
-
 /** Red badge, 20 tall, overhanging the bell circle, never clipped (A2). */
 @Composable
 private fun UnreadBadge(count: Int, modifier: Modifier) {
     Box(
         modifier
-            .offset(x = 4.dp, y = (-4).dp)
-            .size(22.dp)
-            .clip(CircleShape)
-            .background(H2Badge)
-            .border(2.dp, H2Cream3, CircleShape),
+            .offset(x = 4.dp, y = (-5).dp)
+            .height(20.dp)
+            .widthIn(min = 20.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color(0xFFB0473B))
+            .border(2.dp, Color(0xFFF8F5EE), RoundedCornerShape(10.dp))
+            .padding(horizontal = 5.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            if (count > 99) "99+" else "$count",
-            fontSize = 11.sp, fontWeight = FontWeight.Bold,
-            color = Color.White, fontFamily = FontFamily.Default,
+            if (count > 9) "9+" else "$count",
+            fontSize = 11.5.sp, fontWeight = FontWeight.Bold,
+            color = Color.White, fontFamily = FontFamily.Default, maxLines = 1,
         )
-    }
-}
-
-/** A4: Neelu's speech bubble, max 62% wide, with the small down tail. */
-@Composable
-private fun Bubble(text: String) {
-    val maxW = (h2ScreenW() * 0.62f).dp
-    Box(Modifier.padding(start = 16.dp, top = 4.dp)) {
-        Box(
-            Modifier
-                .widthIn(max = maxW)
-                .background(H2BubbleBg, RoundedCornerShape(18.dp))
-                .padding(14.dp, 10.dp),
-        ) {
-            AnimatedContent(
-                text,
-                transitionSpec = {
-                    (fadeIn(tween(400, easing = H2Ease)) +
-                        slideInVertically(tween(400, easing = H2Ease)) { it / 3 })
-                        .togetherWith(fadeOut(tween(150)))
-                },
-                label = "bubble",
-            ) { t ->
-                Text(
-                    t, fontSize = 14.sp, lineHeight = (14 * 1.35).sp,
-                    color = H2Ink2, fontFamily = FontFamily.Default,
-                )
-            }
-        }
-        // Tail: a 16x8 triangle 26px from the bubble's left edge, pointing down.
-        Box(
-            Modifier
-                .align(Alignment.BottomStart)
-                .offset(x = 18.dp, y = 6.dp)
-                .size(16.dp, 8.dp),
-        ) {
-            Canvas(Modifier.fillMaxSize()) {
-                val path = Path()
-                path.moveTo(0f, 0f)
-                path.lineTo(16.dp.toPx(), 0f)
-                path.lineTo(8.dp.toPx(), 8.dp.toPx())
-                path.close()
-                drawPath(path, H2BubbleBg)
-            }
-        }
     }
 }
 
@@ -698,99 +919,105 @@ private fun HomeNeelu(
     }
 }
 
-/** A5: calorie tracker panel, max 78% wide, with Neelu leaning on its
- *  bottom right — her feet 14dp below the panel's bottom edge (A6). */
+/** Section 5.1 (D5 A): permanent notification nudge row above the streak. */
 @Composable
-private fun Tracker(
-    h: dev.mor.app.data.Home,
-    vm: dev.mor.app.data.AppVm,
-    metrics: DockMetrics,
-) {
-    val reduced = rememberReducedMotion()
-    val fs = if (h2ScreenW() <= 320) 42 else 48
-    val target = h.kcal_target.coerceAtLeast(1.0)
-    val frac = (h.kcal_eaten / target).coerceIn(0.0, 1.0).toFloat()
+private fun NotificationNudgeRow() {
+    val ctx = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val prefs = remember { ctx.getSharedPreferences("mor", Context.MODE_PRIVATE) }
+    var version by remember { mutableIntStateOf(0) }
 
-    // Count-up ~700ms (A9): the shown number eases from the last painted value.
-    var shownK by rememberSaveable { mutableStateOf(h.kcal_eaten) }
-    LaunchedEffect(h.kcal_eaten, h.date) {
-        val from = shownK
-        val to = h.kcal_eaten
-        if (reduced || from == to) {
-            shownK = to
-        } else {
-            val anim = Animatable(from.toFloat())
-            anim.animateTo(to.toFloat(), tween(700, easing = H2OutCubic)) {
-                shownK = value.toDouble()
-            }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) version++
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val granted = version.let {
+        Build.VERSION.SDK_INT < 33 ||
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+    }
+    if (granted) return
+
+    val launcher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { version++ }
+
+    fun openSettings() {
+        runCatching {
+            ctx.startActivity(
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName),
+            )
         }
     }
-    val barFrac by animateFloatAsState(frac, tween(700, easing = H2OutCubic), label = "kbar")
 
-    Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp)) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .background(H2TrackerBg, RoundedCornerShape(22.dp)),
-        ) {
-            Column(Modifier.padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 8.dp)) {
-                Text(
-                    h2fmt(shownK), fontSize = fs.sp,
-                    lineHeight = (fs * 0.98f).sp, letterSpacing = (fs * -0.03f).sp,
-                    color = H2Ink, fontFamily = FontFamily.Serif,
-                    style = TextStyle(fontFeatureSettings = "tnum"),
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    if (h.kcal_eaten > h.kcal_target)
-                        "of ${h2fmt(h.kcal_target)} kcal, over by ${h2fmt(h.kcal_eaten - h.kcal_target)}"
-                    else
-                        "of ${h2fmt(h.kcal_target)} kcal, ${h2fmt(h.kcal_target - h.kcal_eaten)} left",
-                    fontSize = 12.5.sp, color = H2Ink2, fontFamily = FontFamily.Default,
-                )
-                Spacer(Modifier.height(8.dp))
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .height(6.dp)
-                        .clip(RoundedCornerShape(3.dp))
-                        .background(H2Line),
-                ) {
-                    Box(
-                        Modifier
-                            .fillMaxWidth(barFrac)
-                            .height(6.dp)
-                            .clip(RoundedCornerShape(3.dp))
-                            .background(H2Teal),
-                    )
-                }
-                Spacer(Modifier.height(8.dp))
-                MacroDialRow(h, vm, reduced)
-                Spacer(Modifier.height(8.dp))
-            }
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp)
-                    .height(1.dp)
-                    .background(Color(0xFFD8D2C2)),
+    fun turnOn() {
+        val asked = prefs.getBoolean("perm_asked_notif", false)
+        val act = ctx as? android.app.Activity
+        if (asked && act != null &&
+            !androidx.core.app.ActivityCompat.shouldShowRequestPermissionRationale(
+                act, Manifest.permission.POST_NOTIFICATIONS,
             )
-            WaterTracker(
-                count = h.water,
-                goal = h.water_goal,
-                mlPerGlass = 250,
-                metrics = metrics,
-                reduced = reduced,
-                onAdd = {
-                    try {
-                        val j = vm.api().water(mapOf("delta" to 1))
-                        vm.refreshHome()
-                        j.glasses
-                    } catch (e: Exception) {
-                        null
-                    }
-                },
-                onFailure = { vm.showSnack("Couldn't save water. Try again.", true) },
+        ) {
+            openSettings()
+        } else {
+            prefs.edit().putBoolean("perm_asked_notif", true).apply()
+            launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp)
+            .padding(top = 16.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(Color(0xFFFBF7EE))
+            .border(1.dp, Color(0xFFE3D9C6), RoundedCornerShape(16.dp))
+            .padding(start = 16.dp, end = 14.dp, top = 14.dp, bottom = 14.dp)
+            .semantics(mergeDescendants = true) {
+                contentDescription = "Meal nudges are off. Turn on, button"
+            },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Box(
+            Modifier.size(32.dp).clip(CircleShape).background(Color(0xFFD8B75A)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painterResource(R.drawable.ic_bell_off), null,
+                tint = Color(0xFF2A2712), modifier = Modifier.size(18.dp),
+            )
+        }
+        Column(Modifier.weight(1f)) {
+            Text(
+                "Meal nudges are off", fontFamily = MorInter, fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold, color = Color(0xFF292C29),
+            )
+            Spacer(Modifier.height(3.dp))
+            Text(
+                "Turn on so Neelu can remind you to log.",
+                fontFamily = MorInter, fontSize = 14.sp, lineHeight = 19.sp,
+                color = Color(0xFF53564E),
+            )
+        }
+        Box(
+            Modifier
+                .height(44.dp)
+                .clip(RoundedCornerShape(22.dp))
+                .background(Color(0xFF2F5D62))
+                .clickable(onClick = ::turnOn)
+                .padding(horizontal = 18.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                "Turn on", fontFamily = MorInter, fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold, color = Color(0xFFF8F4E9),
             )
         }
     }
@@ -803,51 +1030,92 @@ private fun Tracker(
  * A denied permission moves on for the session and may return next launch.
  */
 @Composable
-private fun PermissionRow(vm: AppVm, p: dev.mor.app.data.Profile) {
+private fun PermissionRow(
+    vm: AppVm,
+    p: dev.mor.app.data.Profile,
+    litDays14: Int?,
+) {
     val ctx = LocalContext.current
     val prefs = remember { ctx.getSharedPreferences("mor", Context.MODE_PRIVATE) }
+    val lifecycleOwner = LocalLifecycleOwner.current
     var version by remember { mutableIntStateOf(0) }
     var rateDone by remember { mutableStateOf(prefs.getBoolean("perm_row_done_rate", false)) }
     var skip by remember { mutableStateOf(setOf<String>()) }
 
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) version++
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     fun granted(perm: String) = ContextCompat.checkSelfPermission(ctx, perm) ==
         PackageManager.PERMISSION_GRANTED
-    // `version` is read here so grant/deny results recompose the row.
-    val notifNeeded = version.let { Build.VERSION.SDK_INT >= 33 && !granted(Manifest.permission.POST_NOTIFICATIONS) }
+
+    val now = System.currentTimeMillis()
+    val widgetSnooze = prefs.getLong("prompt_widget_snooze_until", 0L)
+    val widgetDismiss = prefs.getInt("prompt_widget_dismiss_count", 0)
+    val rateSnooze = prefs.getLong("prompt_rate_snooze_until", 0L)
+    val appWidgetManager = remember { AppWidgetManager.getInstance(ctx) }
+    val widgetProvider = remember { ComponentName(ctx, MorWidgetReceiver::class.java) }
+    val widgetSupported = Build.VERSION.SDK_INT >= 26 && appWidgetManager.isRequestPinAppWidgetSupported()
+    val widgetPlaced = Build.VERSION.SDK_INT >= 26 &&
+        appWidgetManager.getAppWidgetIds(widgetProvider).isNotEmpty()
+
+    val notifNeeded = version.let {
+        Build.VERSION.SDK_INT >= 33 && !granted(Manifest.permission.POST_NOTIFICATIONS)
+    }
     val camNeeded = version.let { !granted(Manifest.permission.CAMERA) }
     val micNeeded = version.let { !granted(Manifest.permission.RECORD_AUDIO) }
+    val widgetNeeded = widgetSupported && !widgetPlaced &&
+        litDays14 != null && litDays14 >= 3 &&
+        widgetDismiss < 2 && now >= widgetSnooze
+    val rateNeeded = !rateDone && now >= rateSnooze
 
     val state = when {
         notifNeeded && "notif" !in skip -> "notif"
         camNeeded && "camera" !in skip -> "camera"
         micNeeded && "mic" !in skip -> "mic"
-        !rateDone && "rate" !in skip -> "rate"
+        widgetNeeded && "widget" !in skip -> "widget"
+        rateNeeded && "rate" !in skip -> "rate"
         else -> null
     } ?: return
 
-    val title: String
-    val sub: String
-    val action: String
+    val titleRes: Int
+    val subRes: Int
+    val actionRes: Int
+    val iconRes: Int
     when (state) {
         "notif" -> {
-            title = "Turn on meal reminders"
-            sub = "Allow notifications so Neelu can nudge you at your meal times."
-            action = "Allow"
+            titleRes = R.string.prompt_notif_title
+            subRes = R.string.prompt_notif_sub
+            actionRes = R.string.prompt_allow
+            iconRes = R.drawable.ic_bell
         }
         "camera" -> {
-            title = "Scan meals with your camera"
-            sub = "Allow camera access to log a plate in seconds. When asked, choose the option that allows access only while you're using the app."
-            action = "Allow"
+            titleRes = R.string.prompt_camera_title
+            subRes = R.string.prompt_camera_sub
+            actionRes = R.string.prompt_allow
+            iconRes = R.drawable.ic_scan_camera
         }
         "mic" -> {
-            title = "Log meals by voice"
-            sub = "Allow microphone access to describe a meal. When asked, choose the option that allows access only while you're using the app."
-            action = "Allow"
+            titleRes = R.string.prompt_mic_title
+            subRes = R.string.prompt_mic_sub
+            actionRes = R.string.prompt_allow
+            iconRes = R.drawable.ic_mic
+        }
+        "widget" -> {
+            titleRes = R.string.prompt_widget_title
+            subRes = R.string.prompt_widget_sub
+            actionRes = R.string.prompt_add
+            iconRes = R.drawable.ic_prompt_widget
         }
         else -> {
-            title = "Enjoying Mor?"
-            sub = "Rate the app or tell us how your experience has been."
-            action = "Rate"
+            titleRes = R.string.prompt_rate_title
+            subRes = R.string.prompt_rate_sub
+            actionRes = R.string.prompt_rate
+            iconRes = R.drawable.ic_prompt_star
         }
     }
 
@@ -896,410 +1164,131 @@ private fun PermissionRow(vm: AppVm, p: dev.mor.app.data.Profile) {
         }
     }
 
-    val slot = when (state) {
-        "notif" -> 0
-        "camera" -> 1
-        "mic" -> 2
-        else -> 3
-    }
-
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(MorColor.Card)
-                .border(1.dp, MorColor.Sand, RoundedCornerShape(16.dp))
-                .padding(start = 12.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                Modifier.size(36.dp).clip(CircleShape).background(MorColor.Carbs),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (state == "rate") {
-                    Canvas(Modifier.size(19.dp)) {
-                        val c = center
-                        val p = Path()
-                        val r1 = size.minDimension * 0.46f
-                        val r2 = r1 * 0.45f
-                        for (i in 0 until 10) {
-                            val ang = (-90f + i * 36f) * (Math.PI / 180).toFloat()
-                            val rr = if (i % 2 == 0) r1 else r2
-                            val x = c.x + kotlin.math.cos(ang) * rr
-                            val y = c.y + kotlin.math.sin(ang) * rr
-                            if (i == 0) p.moveTo(x, y) else p.lineTo(x, y)
-                        }
-                        p.close()
-                        drawPath(p, MorColor.Ink)
-                    }
-                } else {
-                    Icon(
-                        painterResource(
-                            when (state) {
-                                "notif" -> R.drawable.ic_bell
-                                "camera" -> R.drawable.ic_scan_camera
-                                else -> R.drawable.ic_mic
-                            }
-                        ),
-                        null, tint = MorColor.Ink, modifier = Modifier.size(20.dp),
-                    )
-                }
-            }
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    title, fontFamily = MorInter, fontSize = 14.5.sp,
-                    fontWeight = FontWeight.SemiBold, color = MorColor.Ink,
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    sub, fontFamily = MorInter, fontSize = 11.sp, lineHeight = 14.5.sp,
-                    color = MorColor.Ink2,
-                )
-            }
-            Spacer(Modifier.width(8.dp))
-            Box(
-                Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(MorColor.Maroon)
-                    .clickable {
-                        when (state) {
-                            "notif" -> ask(Manifest.permission.POST_NOTIFICATIONS, "notif")
-                            "camera" -> ask(Manifest.permission.CAMERA, "camera")
-                            "mic" -> ask(Manifest.permission.RECORD_AUDIO, "mic")
-                            else -> {
-                                rateDone = true
-                                prefs.edit().putBoolean("perm_row_done_rate", true).apply()
-                                runCatching {
-                                    ctx.startActivity(
-                                        Intent(
-                                            Intent.ACTION_VIEW,
-                                            android.net.Uri.parse("market://details?id=${ctx.packageName}"),
-                                        )
-                                    )
-                                }.onFailure {
-                                    runCatching {
-                                        ctx.startActivity(
-                                            Intent(
-                                                Intent.ACTION_VIEW,
-                                                android.net.Uri.parse(
-                                                    "https://play.google.com/store/apps/details?id=${ctx.packageName}",
-                                                ),
-                                            )
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    action, fontFamily = MorInter, fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold, color = MorColor.CreamText,
-                )
-            }
-        }
-        Spacer(Modifier.height(4.dp))
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.Center,
-        ) {
-            repeat(4) { i ->
-                Box(
-                    Modifier
-                        .padding(horizontal = 3.dp)
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(
-                            when {
-                                i < slot -> MorColor.Sand.copy(alpha = 0.5f)
-                                i == slot -> MorColor.Gold
-                                else -> MorColor.Sand
-                            }
-                        ),
-                )
-            }
-        }
-    }
-}
-
-/**
- * Next-version item 9 (S10): full-ring donut tiles, protein / carbs / fat.
- * Issue 27: the last-shown percentages live in AppVm, so returning Home animates
- * from them instead of restarting at 0%.
- */
-/** Next-version item 9 (S10): full-ring donut tiles, protein / carbs / fat. */
-@Composable
-private fun MacroDonutRow(h: dev.mor.app.data.Home, vm: dev.mor.app.data.AppVm) {
-    val reduced = rememberReducedMotion()
-    val m = h.macros
-    Row(
-        Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.Top,
-    ) {
-        DonutTile("Protein", m.eaten.protein_g, m.goal.protein_g, MorColor.Protein, 0, reduced, vm)
-        DonutTile("Carbs", m.eaten.carbs_g, m.goal.carbs_g, MorColor.Carbs, 1, reduced, vm)
-        DonutTile("Fat", m.eaten.fat_g, m.goal.fat_g, MorColor.Fat, 2, reduced, vm)
-    }
-}
-
-@Composable
-private fun DonutTile(
-    label: String, eaten: Double, goal: Double, color: Color, index: Int, reduced: Boolean,
-    vm: dev.mor.app.data.AppVm,
-) {
-    val key = label
-    // Issue 27: start from the last value the tile showed (0 only on a cold start),
-    // and move the arc and the number together. Never animate to a fake 0.
-    val startPct = vm.macroPct[key] ?: 0f
-    val p = if (goal > 0) (eaten / goal).coerceIn(0.0, 1.0).toFloat() else startPct
-    val sweep = remember { Animatable(startPct) }
-    val num = remember { Animatable(startPct * 100f) }
-    val appear = remember { Animatable(if (reduced) 1f else 0f) }
-    LaunchedEffect(p, goal, reduced) {
-        if (goal <= 0) return@LaunchedEffect
-        if (reduced) {
-            sweep.snapTo(p); num.snapTo(p * 100f); appear.snapTo(1f)
-            vm.macroPct[key] = p
-            return@LaunchedEffect
-        }
-        launch { appear.animateTo(1f, tween(400, delayMillis = 350 + index * 150, easing = H2OutCubic)) }
-        val d = 350 + index * 180 + 100
-        launch { sweep.animateTo(p, tween(1100, delayMillis = d, easing = H2OutCubic)) }
-        launch { num.animateTo(p * 100f, tween(1100, delayMillis = d, easing = H2OutCubic)) }
-        vm.macroPct[key] = p
-    }
-    val track = Color(0xFFEFE8D3)
-    Column(
-        Modifier.width(54.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Box(
-            Modifier
-                .size(52.dp)
-                .graphicsLayer { alpha = appear.value; translationY = (1f - appear.value) * 8.dp.toPx() },
-            contentAlignment = Alignment.Center,
-        ) {
-            Canvas(Modifier.fillMaxSize()) {
-                val stroke = 10.dp.toPx()
-                val r = (size.minDimension - stroke) / 2f
-                drawArc(
-                    color = track, startAngle = 0f, sweepAngle = 360f, useCenter = false,
-                    topLeft = Offset((size.width - 2 * r) / 2f, (size.height - 2 * r) / 2f),
-                    size = Size(2 * r, 2 * r),
-                    style = Stroke(stroke, cap = StrokeCap.Round),
-                )
-                drawArc(
-                    color = color, startAngle = -90f, sweepAngle = sweep.value * 360f, useCenter = false,
-                    topLeft = Offset((size.width - 2 * r) / 2f, (size.height - 2 * r) / 2f),
-                    size = Size(2 * r, 2 * r),
-                    style = Stroke(stroke, cap = StrokeCap.Round),
-                )
-            }
-            Text(
-                "${num.value.roundToInt()}%", fontSize = 16.sp, fontWeight = FontWeight.Bold,
-                color = MorColor.Ink,
+    fun openRate() {
+        rateDone = true
+        prefs.edit().putBoolean("perm_row_done_rate", true).apply()
+        runCatching {
+            ctx.startActivity(
+                Intent(
+                    Intent.ACTION_VIEW,
+                    android.net.Uri.parse("market://details?id=${ctx.packageName}"),
+                ),
             )
+        }.onFailure {
+            runCatching {
+                ctx.startActivity(
+                    Intent(
+                        Intent.ACTION_VIEW,
+                        android.net.Uri.parse(
+                            "https://play.google.com/store/apps/details?id=${ctx.packageName}",
+                        ),
+                    ),
+                )
+            }
         }
-        Spacer(Modifier.height(3.dp))
-        Text(label, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = color)
-        Text(
-            "${eaten.roundToInt()} of ${goal.roundToInt()} g", fontSize = 9.5.sp,
-            color = MorColor.Muted,
-        )
     }
-}
 
-private val WEEK_LETTERS = listOf("M", "T", "W", "T", "F", "S", "S")
+    fun snoozeWidget() {
+        prefs.edit()
+            .putLong("prompt_widget_snooze_until", now + 7L * 24 * 60 * 60 * 1000)
+            .putInt("prompt_widget_dismiss_count", widgetDismiss + 1)
+            .apply()
+        version++
+    }
 
-/** A8: S1 — 24 circles, tick fill when done, gold ring today, dashed-faint past. */
-@Composable
-private fun WeekStrip(
-    h: dev.mor.app.data.Home,
-    weekFlags: List<Boolean?>?,
-    onOpen: () -> Unit,
-) {
-    val todayIdx = (LocalDate.now().dayOfWeek.value + 6) % 7
-    val loggedToday = h.meals.values.any { it.logged }
-    Box(
+    fun snoozeRate() {
+        prefs.edit()
+            .putLong("prompt_rate_snooze_until", now + 14L * 24 * 60 * 60 * 1000)
+            .apply()
+        version++
+    }
+
+    val action: () -> Unit = {
+        when (state) {
+            "notif" -> ask(Manifest.permission.POST_NOTIFICATIONS, "notif")
+            "camera" -> ask(Manifest.permission.CAMERA, "camera")
+            "mic" -> ask(Manifest.permission.RECORD_AUDIO, "mic")
+            "widget" -> if (Build.VERSION.SDK_INT >= 26) {
+                appWidgetManager.requestPinAppWidget(widgetProvider, null, null)
+            }
+            else -> openRate()
+        }
+    }
+    val dismiss: (() -> Unit)? = when (state) {
+        "widget" -> { { snoozeWidget() } }
+        "rate" -> { { snoozeRate() } }
+        else -> null
+    }
+
+    Row(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
-            .background(H2WeekBg, RoundedCornerShape(22.dp))
-            .clickable(onClick = onOpen)
-            .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 4.dp),
+            .height(58.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color(0xBFFFFBF3))
+            .border(1.dp, Color(0xFFE3D5BC), RoundedCornerShape(18.dp))
+            .padding(start = 12.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Column {
-            Row(Modifier.fillMaxWidth()) {
-                Text(
-                    "${h.streak} day streak", fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                    color = H2Ink, fontFamily = FontFamily.Default,
-                )
-                Spacer(Modifier.weight(1f))
-                Text("Trends ›", fontSize = 13.sp, color = H2Teal, fontFamily = FontFamily.Default)
-            }
-            Spacer(Modifier.height(6.dp))
-            Row(Modifier.fillMaxWidth()) {
-                (0..6).forEach { i ->
-                    val flag = weekFlags?.getOrNull(i)
-                    val isToday = i == todayIdx
-                    val done = if (isToday && flag == null) loggedToday else flag == true
-                    Column(
-                        Modifier.weight(1f),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Box(Modifier.size(22.dp), contentAlignment = Alignment.Center) {
-                            if (done) {
-                                Box(
-                                    Modifier.fillMaxSize().clip(CircleShape).background(H2Teal),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        painterResource(R.drawable.ic_tick), null,
-                                        tint = Color.White, modifier = Modifier.size(13.dp),
-                                    )
-                                }
-                            } else if (isToday) {
-                                Box(Modifier.fillMaxSize().border(2.dp, H2Gold, CircleShape))
-                            } else {
-                                val dashed = i < todayIdx
-                                Canvas(
-                                    Modifier.fillMaxSize()
-                                        .alpha(if (dashed) 0.6f else 1f),
-                                ) {
-                                    drawCircle(
-                                        H2Border,
-                                        style = Stroke(
-                                            width = 1.5.dp.toPx(),
-                                            pathEffect = if (dashed)
-                                                PathEffect.dashPathEffect(floatArrayOf(4f, 4f))
-                                            else null,
-                                        ),
-                                    )
-                                }
-                            }
-                        }
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            WEEK_LETTERS[i], fontSize = 12.sp,
-                            color = if (isToday) H2Ink else H2Muted,
-                            fontWeight = if (isToday) FontWeight.Bold else FontWeight.Normal,
-                            fontFamily = FontFamily.Default,
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-/** A9 v4: the one action pair — water + Add meal, now exactly equal width. */
-private fun waterLabel(text: String, size: TextUnit) = buildAnnotatedString {
-    withStyle(SpanStyle(color = H2WaterIcon, fontWeight = FontWeight.SemiBold, fontSize = size)) {
-        append("+ ")
-    }
-    withStyle(SpanStyle(color = H2WaterInk, fontWeight = FontWeight.SemiBold, fontSize = size)) {
-        append(text)
-    }
-}
-
-@Composable
-private fun ActionsRow(nav: NavController, vm: AppVm, h: dev.mor.app.data.Home) {
-    val scope = rememberCoroutineScope()
-    val haptic = LocalHapticFeedback.current
-    var addingWater by remember { mutableStateOf(false) }
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(start = 18.dp, end = 18.dp, bottom = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        val wInter = remember { MutableInteractionSource() }
-        val wScale = h2PressScale(wInter)
-        BoxWithConstraints(
-            Modifier
-                .weight(1f)
-                .height(50.dp)
-                .graphicsLayer { scaleX = wScale; scaleY = wScale }
-                .background(H2Water, RoundedCornerShape(27.dp))
-                .border(1.5.dp, H2WaterBorder, RoundedCornerShape(27.dp))
-                .clickable(interactionSource = wInter, indication = null) {
-                    if (!addingWater) {
-                        addingWater = true
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        scope.launch(Dispatchers.IO) {
-                            try {
-                                val j = vm.api().water(mapOf("delta" to 1))
-                                vm.refreshHome()
-                                vm.showSnack("Water logged · ${j.glasses}/${h.water_goal}")
-                            } catch (e: Exception) {
-                                vm.showSnack("Water failed: ${friendlyErr(e)}", true)
-                            }
-                            addingWater = false
-                        }
-                    }
-                }
-                .padding(horizontal = 10.dp),
+        Box(
+            Modifier.size(34.dp).clip(CircleShape).background(Color(0xFFF3E3B5)),
             contentAlignment = Alignment.Center,
         ) {
-            // v4 #9: auto-size 15 → 13 sp, then the short "+ Add water" label.
-            val tm = rememberTextMeasurer()
-            val availPx = with(LocalDensity.current) {
-                (maxWidth - 20.dp - 26.dp - 5.dp).toPx()
-            }
-            fun fit(s: AnnotatedString, size: TextUnit) = tm.measure(
-                s,
-                TextStyle(fontFamily = FontFamily.Default, fontWeight = FontWeight.SemiBold, fontSize = size),
-                maxLines = 1,
-            ).size.width <= availPx
-            val level = remember(availPx) {
-                when {
-                    fit(waterLabel("Add glass of water", 15.sp), 15.sp) -> 0
-                    fit(waterLabel("Add glass of water", 13.sp), 13.sp) -> 1
-                    else -> 2
-                }
-            }
-            val labelSize = if (level == 0) 15.sp else 13.sp
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    painterResource(R.drawable.ic_glass_water), null,
-                    tint = Color.Unspecified,
-                    modifier = Modifier.size(width = 26.dp, height = 33.dp),
-                )
-                Spacer(Modifier.width(5.dp))
-                Text(
-                    if (level == 2) waterLabel("Add water", 13.sp) else waterLabel("Add glass of water", labelSize),
-                    lineHeight = (labelSize.value * 1.12f).sp, maxLines = 1,
-                )
-            }
+            Icon(
+                painterResource(iconRes), null,
+                tint = Color(0xFF8A6A1C),
+                modifier = Modifier.size(18.dp),
+            )
         }
-        val mInter = remember { MutableInteractionSource() }
-        val mScale = h2PressScale(mInter)
+        Column(Modifier.weight(1f)) {
+            Text(
+                stringResource(titleRes),
+                fontFamily = MorInter,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Color(0xFF1F1A14),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(1.dp))
+            Text(
+                stringResource(subRes),
+                fontFamily = MorInter,
+                fontSize = 12.sp,
+                color = Color(0xFF1F1A14).copy(alpha = 0.72f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
         Box(
             Modifier
-                .weight(1f)
-                .height(50.dp)
-                .graphicsLayer { scaleX = mScale; scaleY = mScale }
-                .background(H2Teal, RoundedCornerShape(27.dp))
-                .clickable(interactionSource = mInter, indication = null) { nav.navigate("add") }
-                .padding(horizontal = 10.dp),
+                .height(32.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(Color(0xFF7A1D16))
+                .clickable(onClick = action)
+                .padding(horizontal = 14.dp),
             contentAlignment = Alignment.Center,
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "+", fontSize = 22.sp, color = H2GoldPlus,
-                    fontFamily = FontFamily.Default,
-                    modifier = Modifier.offset(y = (-2).dp),
-                )
-                Spacer(Modifier.width(5.dp))
-                Text(
-                    "Add meal", fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
-                    color = Color.White, fontFamily = FontFamily.Default,
+            Text(
+                stringResource(actionRes),
+                fontFamily = MorInter,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFFFFF6E6),
+            )
+        }
+        dismiss?.let { onDismiss ->
+            Box(
+                Modifier.size(48.dp).clickable(onClick = onDismiss),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painterResource(R.drawable.ic_close_x),
+                    contentDescription = stringResource(R.string.prompt_dismiss),
+                    tint = Color(0xFF1F1A14).copy(alpha = 0.55f),
+                    modifier = Modifier.size(16.dp),
                 )
             }
         }
@@ -1308,117 +1297,108 @@ private fun ActionsRow(nav: NavController, vm: AppVm, h: dev.mor.app.data.Home) 
 
 // ---------- Part C: TRENDS SHEET ----------
 
+private val WEEK_LETTERS = listOf("M", "T", "W", "T", "F", "S", "S")
+
 private data class TrendDay(
-    val letter: String, val kcal: Double?, val isToday: Boolean,
-    val p: Double = 0.0, val c: Double = 0.0, val f: Double = 0.0,
-    val logged: Boolean = false,
+    val date: LocalDate,
+    val kcal: Double,
+    val water: Int,
+    val waterGoal: Int,
+    val foods: List<Pair<String, Int>>,
+    val logged: Boolean,
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TrendsSheet(h: dev.mor.app.data.Home, vm: AppVm, onClose: () -> Unit) {
-    var ins by remember { mutableStateOf<Insights?>(null) }
+    var days by remember { mutableStateOf<List<TrendDay>?>(null) }
+    var selected by remember { mutableIntStateOf(6) }
+    var showAll by remember { mutableStateOf(false) }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val today = LocalDate.now()
+    val goal = h.kcal_target.coerceAtLeast(1.0)
+
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
-            try { ins = vm.api().insights("week") } catch (_: Exception) { }
+            val loaded = (0..6).map { i ->
+                val date = today.minusDays((6 - i).toLong())
+                val home = runCatching { vm.api().home(date.toString()) }.getOrNull()
+                val foods = home?.meals?.values.orEmpty().flatMap { meal ->
+                    val items = meal.items.orEmpty()
+                    if (items.isNotEmpty()) {
+                        items.map { it.name to it.kcal.roundToInt() }
+                    } else {
+                        listOfNotNull(meal.name?.let { it to meal.kcal.roundToInt() })
+                    }
+                }.filter { it.first.isNotBlank() }
+                TrendDay(
+                    date = date,
+                    kcal = home?.kcal_eaten ?: 0.0,
+                    water = home?.water ?: 0,
+                    waterGoal = home?.water_goal ?: 8,
+                    foods = foods,
+                    logged = home != null && (home.kcal_eaten > 0.0 || foods.isNotEmpty()),
+                )
+            }
+            withContext(Dispatchers.Main) { days = loaded }
         }
     }
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    LaunchedEffect(showAll) {
+        if (showAll) runCatching { sheetState.expand() }
+    }
+
     ModalBottomSheet(
         onDismissRequest = onClose, containerColor = H2Cream2,
         dragHandle = { H2Grab() }, sheetState = sheetState,
     ) {
-        Column(Modifier.navigationBarsPadding().padding(start = 18.dp, end = 18.dp, bottom = 20.dp)) {
-            val d = ins
-            val today = LocalDate.now()
-            val todayIdx = (today.dayOfWeek.value + 6) % 7
-            val monday = today.with(java.time.temporal.TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-            val daysByKey = d?.days?.associateBy { it.date } ?: emptyMap()
-            val goal = d?.kcal_target?.toDouble() ?: h.kcal_target
-            val trend = (0..6).map { i ->
-                val dk = daysByKey[monday.plusDays(i.toLong()).toString()]
-                val kcal = when {
-                    i > todayIdx -> null
-                    i < todayIdx -> dk?.kcal ?: 0.0
-                    else -> if (dk != null && dk.kcal > 0.0) dk.kcal else h.kcal_eaten
-                }
-                // Item 17: each day carries its own macro split. No logs means
-                // an empty track (a visible gap), never a zero-height fake bar.
-                TrendDay(
-                    WEEK_LETTERS[i], kcal, i == todayIdx,
-                    p = dk?.protein_g ?: 0.0, c = dk?.carbs_g ?: 0.0, f = dk?.fat_g ?: 0.0,
-                    logged = kcal != null && kcal > 0.0 && (dk?.logged ?: false),
-                )
-            }
-            var sel by remember { mutableStateOf(todayIdx) }
-            val max = maxOf(
-                goal * 1.15,
-                trend.mapNotNull { it.kcal }.maxOrNull() ?: 0.0,
-            )
-
+        Column(
+            Modifier.navigationBarsPadding().padding(start = 18.dp, end = 18.dp, bottom = 20.dp)
+                .verticalScroll(rememberScrollState()),
+        ) {
             Row(verticalAlignment = Alignment.Bottom) {
                 Text(
-                    "This week", fontSize = 24.sp, color = H2Ink,
-                    fontFamily = FontFamily.Serif, modifier = Modifier.weight(1f),
+                    if (showAll) "All 7 days" else "Last 7 days",
+                    fontSize = 26.sp, color = H2Ink, fontFamily = FontFamily.Serif,
+                    modifier = Modifier.weight(1f),
                 )
                 Text(
-                    "${h.streak} day streak", fontSize = 13.sp, color = H2Teal,
+                    "${h.streak} day streak", fontSize = 12.5.sp, color = H2Ink2,
                     fontFamily = FontFamily.Default,
                 )
             }
-            Spacer(Modifier.height(14.dp))
-            val gP = (h.macros.goal.protein_g).coerceAtLeast(1.0)
-            val gC = (h.macros.goal.carbs_g).coerceAtLeast(1.0)
-            val gF = (h.macros.goal.fat_g).coerceAtLeast(1.0)
-            StackedWeek(trend, gP, gC, gF, sel) { sel = it }
-            Spacer(Modifier.height(12.dp))
-            val day = trend[sel]
-            val dayDate = monday.plusDays(sel.toLong())
-            Row(
-                Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    dayDate.dayOfWeek
-                        .getDisplayName(java.time.format.TextStyle.FULL, Locale.ENGLISH),
-                    fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = H2Ink,
-                    fontFamily = FontFamily.Default,
-                )
-                Spacer(Modifier.weight(1f))
-                if (day.kcal != null && day.kcal > 0.0) Text(
-                    "${h2fmt(day.kcal)} kcal",
-                    fontSize = 13.sp, color = H2Ink2, fontFamily = FontFamily.Default,
-                )
-            }
-            if (day.logged) {
-                Row(
-                    Modifier.padding(top = 8.dp).fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    MacroChip("Protein ${day.p.roundToInt()}g", MorColor.Protein)
-                    MacroChip("Carbs ${day.c.roundToInt()}g", MorColor.Carbs)
-                    MacroChip("Fat ${day.f.roundToInt()}g", MorColor.Fat)
+            Spacer(Modifier.height(10.dp))
+
+            val data = days
+            if (data == null) {
+                Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = H2Teal)
                 }
+            } else if (showAll) {
+                AllDaysList(data, onBack = { showAll = false })
             } else {
+                val max = maxOf(goal * 1.15, data.maxOfOrNull { it.kcal } ?: 0.0)
+                WeekBars(data, goal, max, selected) { selected = it }
+                Spacer(Modifier.height(8.dp))
+                DayFoodPanel(data[selected])
+                Spacer(Modifier.height(8.dp))
                 Text(
-                    "No logs on this day — the track stays empty.",
-                    fontSize = 11.5.sp, color = H2Muted, fontFamily = FontFamily.Default,
-                    modifier = Modifier.padding(top = 8.dp),
+                    "See all 7 days as a list ›", fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold, color = H2Teal,
+                    fontFamily = FontFamily.Default,
+                    modifier = Modifier.clickable { showAll = true }.padding(vertical = 4.dp),
                 )
+                Spacer(Modifier.height(12.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StatCell(h2fmt(data.map { it.kcal }.average()), "avg kcal", Modifier.weight(1f))
+                    StatCell("%.1f".format(data.map { it.water.toDouble() }.average()), "avg glasses", Modifier.weight(1f))
+                    StatCell("${h.streak}", "day streak", Modifier.weight(1f))
+                }
             }
-            Spacer(Modifier.height(12.dp))
-            Row(Modifier.fillMaxWidth()) {
-                StatCell(h2fmt((d?.avg ?: 0).toDouble()), "avg kcal", Modifier.weight(1f))
-                StatCell("${d?.logged_days ?: 0}", "logged days", Modifier.weight(1f))
-                StatCell("${h.streak}", "day streak", Modifier.weight(1f))
-            }
+
             Spacer(Modifier.height(14.dp))
             Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(50.dp)
-                    .clip(RoundedCornerShape(25.dp))
+                Modifier.fillMaxWidth().height(50.dp).clip(RoundedCornerShape(25.dp))
                     .border(1.5.dp, Color(0x590F5560), RoundedCornerShape(25.dp))
                     .clickable(onClick = onClose),
                 contentAlignment = Alignment.Center,
@@ -1433,87 +1413,89 @@ fun TrendsSheet(h: dev.mor.app.data.Home, vm: AppVm, onClose: () -> Unit) {
 }
 
 @Composable
-private fun StatCell(value: String, label: String, modifier: Modifier) {
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(value, fontSize = 26.sp, color = H2Ink, fontFamily = FontFamily.Serif)
-        Text(label, fontSize = 12.sp, color = H2Muted, fontFamily = FontFamily.Default)
-    }
-}
-
-/** Item 17 (S17): one stacked vertical bar per day - protein, carbs and fat
- *  bottom-up, each proportional to its share of that macro's target. Days with
- *  no logs or in the future render as the empty track - a visible gap. */
-@Composable
-private fun StackedWeek(
+private fun WeekBars(
     days: List<TrendDay>,
-    goalP: Double,
-    goalC: Double,
-    goalF: Double,
-    sel: Int,
-    onSel: (Int) -> Unit,
+    goal: Double,
+    max: Double,
+    selected: Int,
+    onSelected: (Int) -> Unit,
 ) {
-    var shown by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { shown = true }
-    Row(
-        Modifier.fillMaxWidth().height(132.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        days.forEachIndexed { i, day ->
-            Column(
-                Modifier.weight(1f),
-                horizontalAlignment = Alignment.CenterHorizontally,
+    val goalY = (1f - (goal / max).toFloat().coerceIn(0f, 1f)) * 118f
+    Column {
+        Box(Modifier.fillMaxWidth().height(132.dp)) {
+            Box(
+                Modifier.fillMaxWidth().height(118.dp).drawBehind {
+                    drawLine(
+                        Color(0x800F5560),
+                        Offset(0f, goalY.dp.toPx()),
+                        Offset(size.width, goalY.dp.toPx()),
+                        strokeWidth = 1.5.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx())),
+                    )
+                },
+            )
+            Text(
+                h2fmt(goal), fontSize = 10.5.sp, color = H2Teal,
+                fontFamily = FontFamily.Default,
+                modifier = Modifier.align(Alignment.TopEnd).offset(y = (goalY - 13f).dp),
+            )
+            Row(
+                Modifier.fillMaxWidth().height(118.dp).align(Alignment.BottomCenter),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.Bottom,
             ) {
-                Box(
-                    Modifier
-                        .width(18.dp).height(100.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(Color(0xFFF3EAD3))
-                        .border(
-                            if (i == sel) 1.5.dp else 0.dp,
-                            if (i == sel) H2Ink else Color.Transparent,
-                            RoundedCornerShape(4.dp),
-                        )
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                        ) { onSel(i) },
-                ) {
-                    if (day.logged) {
-                        val trackPx = 100f
-                        val segP = (day.p / goalP).coerceIn(0.0, 1.0).toFloat() * 0.6f
-                        val segC = (day.c / goalC).coerceIn(0.0, 1.0).toFloat() * 0.6f
-                        val segF = (day.f / goalF).coerceIn(0.0, 1.0).toFloat() * 0.6f
-                        // Bottom-up: fat sits at the base, then carbs, then protein.
-                        Column(
-                            Modifier.fillMaxHeight(),
-                            verticalArrangement = Arrangement.Bottom,
-                        ) {
-                            listOf(
-                                MorColor.Fat to segF,
-                                MorColor.Carbs to segC,
-                                MorColor.Protein to segP,
-                            ).forEachIndexed { si, (col, frac) ->
-                                val h by animateFloatAsState(
-                                    if (shown) frac else 0f,
-                                    tween(520, easing = H2Ease),
-                                    label = "seg$i$si",
-                                )
-                                Box(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .height((trackPx * h).dp)
-                                        .background(col),
-                                )
-                            }
+                days.forEachIndexed { i, day ->
+                    val frac = if (day.logged && day.kcal > 0.0) {
+                        (day.kcal / max).toFloat().coerceIn(0.06f, 1f)
+                    } else 0f
+                    val isSelected = i == selected
+                    Column(
+                        Modifier.weight(1f).fillMaxHeight(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Bottom,
+                    ) {
+                        if (frac > 0f) {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth(0.55f)
+                                    .fillMaxHeight(frac)
+                                    .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 2.dp, bottomEnd = 2.dp))
+                                    .background(if (day.date == LocalDate.now()) Color(0xFFE0A22E) else Color(0xFF3A8EA0))
+                                    .alpha(if (day.date == LocalDate.now() || isSelected) 1f else 0.45f)
+                                    .then(
+                                        if (isSelected) Modifier.border(
+                                            2.dp, Color(0xFF0F5560),
+                                            RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 2.dp, bottomEnd = 2.dp),
+                                        ) else Modifier,
+                                    )
+                                    .clickable { onSelected(i) },
+                            )
+                        } else {
+                            Box(
+                                Modifier.fillMaxWidth(0.55f).height(6.dp)
+                                    .border(
+                                        1.5.dp, Color(0x4D0F5560),
+                                        RoundedCornerShape(2.dp),
+                                    )
+                                    .clickable { onSelected(i) },
+                            )
                         }
                     }
                 }
-                Spacer(Modifier.height(6.dp))
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            days.forEachIndexed { i, day ->
+                val isToday = day.date == LocalDate.now()
                 Text(
-                    day.letter, fontSize = 10.sp,
-                    color = if (day.isToday) H2Ink else H2Muted,
-                    fontWeight = if (day.isToday) FontWeight.Bold else FontWeight.Normal,
+                    if (isToday) "Today" else day.date.dayOfWeek
+                        .getDisplayName(java.time.format.TextStyle.SHORT, Locale.ENGLISH),
+                    fontSize = 11.sp,
+                    fontWeight = if (isToday || i == selected) FontWeight.Bold else FontWeight.Medium,
+                    color = if (isToday) Color(0xFFE0A22E) else H2Muted,
                     fontFamily = FontFamily.Default,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.weight(1f),
                 )
             }
         }
@@ -1521,16 +1503,74 @@ private fun StackedWeek(
 }
 
 @Composable
-private fun MacroChip(label: String, color: Color) {
+private fun DayFoodPanel(day: TrendDay) {
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+            .background(Color(0xFFF3F7F4)).padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "${day.date.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, Locale.ENGLISH)} ${day.date.dayOfMonth} ${day.date.month.getDisplayName(java.time.format.TextStyle.SHORT, Locale.ENGLISH)}",
+                fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = H2Ink,
+                fontFamily = FontFamily.Default, modifier = Modifier.weight(1f),
+            )
+            Text(
+                "${h2fmt(day.kcal)} kcal · ${day.water} of ${day.waterGoal} glasses",
+                fontSize = 11.5.sp, color = H2Ink2, fontFamily = FontFamily.Default,
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+        if (!day.logged || day.foods.isEmpty()) {
+            Text(
+                "Nothing logged", fontSize = 13.sp, color = H2Muted,
+                fontFamily = FontFamily.Default,
+            )
+        } else {
+            day.foods.forEach { (name, kcal) ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+                    Text(name, fontSize = 13.sp, color = H2Ink2, fontFamily = FontFamily.Default, modifier = Modifier.weight(1f))
+                    Text(h2fmt(kcal.toDouble()), fontSize = 13.sp, color = H2Ink, fontFamily = FontFamily.Default)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AllDaysList(days: List<TrendDay>, onBack: () -> Unit) {
     Text(
-        label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
-        color = color, fontFamily = FontFamily.Default,
-        modifier = Modifier
-            .clip(RoundedCornerShape(999.dp))
-            .background(Color.White)
-            .border(1.2.dp, color, RoundedCornerShape(999.dp))
-            .padding(horizontal = 10.dp, vertical = 4.dp),
+        "‹ Back to chart", fontSize = 13.sp, color = H2Teal,
+        fontFamily = FontFamily.Default, modifier = Modifier.clickable(onClick = onBack).padding(vertical = 4.dp),
     )
+    Spacer(Modifier.height(4.dp))
+    days.reversed().forEach { day ->
+        Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "${day.date.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, Locale.ENGLISH)} · ${h2fmt(day.kcal)} kcal",
+                fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = H2Ink,
+                fontFamily = FontFamily.Default,
+            )
+        }
+        if (day.foods.isEmpty()) {
+            Text("Nothing logged", fontSize = 12.5.sp, color = H2Muted, fontFamily = FontFamily.Default)
+        } else {
+            day.foods.forEach { (name, kcal) ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+                    Text(name, fontSize = 13.sp, color = H2Ink2, fontFamily = FontFamily.Default, modifier = Modifier.weight(1f))
+                    Text(h2fmt(kcal.toDouble()), fontSize = 13.sp, color = H2Ink, fontFamily = FontFamily.Default)
+                }
+            }
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x1F0F5560)))
+    }
+}
+
+@Composable
+private fun StatCell(value: String, label: String, modifier: Modifier) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(value, fontSize = 24.sp, color = H2Ink, fontFamily = FontFamily.Serif)
+        Text(label, fontSize = 11.sp, color = H2Muted, fontFamily = FontFamily.Default)
+    }
 }
 
 // ---------- NOTIFICATIONS SHEET ----------

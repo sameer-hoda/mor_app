@@ -126,7 +126,6 @@ fun dockMetrics(size: DockSize): DockMetrics = when (size) {
     )
 }
 
-/** Colours that differ between the existing day and night Home backgrounds. */
 data class MorDockColors(
     val surface: Color,
     val voiceTop: Color,
@@ -144,32 +143,17 @@ data class MorDockColors(
     val ctaEdge: Color,
 )
 
-fun morDockColors(night: Boolean): MorDockColors = if (night) {
-    MorDockColors(
-        surface = Color(0xFF2E1F25),
-        voiceTop = Color(0x426EB4CD), voiceBottom = Color(0x295FA8C2),
-        voiceIcon = Color(0xFFA9DBEB),
-        galleryTop = Color(0x3DECD075), galleryBottom = Color(0x24E3C567),
-        galleryIcon = Color(0xFFF0D88F),
-        typeTop = Color(0x42BEAFE8), typeBottom = Color(0x26B0A0DC),
-        typeIcon = Color(0xFFD3C9F4),
-        tileLip = Color(0x47000000),
-        tileHighlight = Color(0x1AFFFFFF),
-        ctaShadow = Color(0x6B000000),
-        ctaEdge = Color(0x73785616),
-    )
-} else {
-    MorDockColors(
-        surface = Color(0xFFEFDFB8),
-        voiceTop = Color(0xFFDCEBF1), voiceBottom = Color(0xFFCFE3EA),
-        voiceIcon = Color(0xFF2E6F86),
-        galleryTop = Color(0xFFF4E7C2), galleryBottom = Color(0xFFEBDBAE),
-        galleryIcon = Color(0xFF7D5F14),
-        typeTop = Color(0xFFE7E2F5), typeBottom = Color(0xFFDCD5EF),
-        typeIcon = Color(0xFF57478F),
-        tileLip = Color(0x29632D14),
-        tileHighlight = Color(0x99FFFFFF),
-        ctaShadow = Color(0x38503714),
-        ctaEdge = Color(0x66785616),
-    )
-}
+/** Day-only dock colours (23 Nov handoff). */
+fun morDockColors(): MorDockColors = MorDockColors(
+    surface = Color(0xFFF1E9D6),
+    voiceTop = Color(0xFFDCEBF1), voiceBottom = Color(0xFFCFE3EA),
+    voiceIcon = Color(0xFF2E6F86),
+    galleryTop = Color(0xFFF4E7C2), galleryBottom = Color(0xFFEBDBAE),
+    galleryIcon = Color(0xFF7D5F14),
+    typeTop = Color(0xFFE7E2F5), typeBottom = Color(0xFFDCD5EF),
+    typeIcon = Color(0xFF57478F),
+    tileLip = Color(0x29632D14),
+    tileHighlight = Color(0x99FFFFFF),
+    ctaShadow = Color(0x38503714),
+    ctaEdge = Color(0x66785616),
+)

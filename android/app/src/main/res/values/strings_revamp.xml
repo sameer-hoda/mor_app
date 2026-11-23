@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Mor revamp copy. Add as a new file next to strings.xml (don't overwrite strings.xml). -->
+<resources>
+    <!-- Home H1 · header (greeting text itself still comes from Home.greeting) -->
+    <string name="home_mood_on_track">Nice going.</string>
+    <string name="home_mood_over">Over today. Tomorrow\'s a fresh plate.</string>
+    <string name="home_cd_profile">Profile</string>
+    <string name="home_cd_notifications">Notifications</string>
+
+    <!-- Home H1 · Today card -->
+    <string name="home_kcal_left">kcal left</string>
+    <string name="home_kcal_over">kcal over</string>
+    <string name="home_nothing_logged">Nothing logged yet</string>
+    <!-- %1$s eaten (formatted, e.g. 1,120), %2$s target (e.g. 1,750) -->
+    <string name="home_eaten_of">%1$s eaten of %2$s</string>
+    <string name="home_macro_protein">Protein</string>
+    <string name="home_macro_carbs">Carbs</string>
+    <string name="home_macro_fat">Fat</string>
+    <!-- %1$d eaten g, %2$d goal g. The eaten number is styled bold in code. -->
+    <string name="home_macro_value">%1$d / %2$d g</string>
+    <string name="home_water">Water</string>
+    <!-- %1$d glasses drunk, %2$d goal -->
+    <string name="home_water_count">%1$d of %2$d</string>
+    <string name="home_water_count_slash">%1$d/%2$d</string>
+    <string name="home_add_water">Add water</string>
+    <string name="home_cd_add_water">Add a glass of water</string>
+    <string name="home_cd_remove_water">Remove a glass of water</string>
+    <!-- TalkBack summary of the card -->
+    <string name="home_cd_card_left">%1$s kilocalories left, %2$s eaten of %3$s</string>
+    <string name="home_cd_card_over">%1$s kilocalories over, %2$s eaten of %3$s</string>
+    <string name="home_cd_water">Water, %1$d of %2$d glasses</string>
+
+    <!-- Home H1 · quiet streak -->
+    <plurals name="home_streak_days">
+        <item quantity="one">%d-day streak</item>
+        <item quantity="other">%d-day streak</item>
+    </plurals>
+    <string name="home_trends">Trends ›</string>
+
+    <!-- Prompt row -->
+    <string name="prompt_notif_title">Meal reminders</string>
+    <string name="prompt_notif_sub">Let Neelu nudge you at meal times</string>
+    <string name="prompt_camera_title">Camera access</string>
+    <string name="prompt_camera_sub">Snap a plate in one tap</string>
+    <string name="prompt_mic_title">Microphone access</string>
+    <string name="prompt_mic_sub">Log a meal by voice</string>
+    <string name="prompt_widget_title">Add the Mor widget</string>
+    <string name="prompt_widget_sub">Kcal left on your home screen</string>
+    <string name="prompt_rate_title">Enjoying Mor?</string>
+    <string name="prompt_rate_sub">Rate us on Google Play</string>
+    <string name="prompt_allow">Allow</string>
+    <string name="prompt_add">Add</string>
+    <string name="prompt_rate">Rate</string>
+    <string name="prompt_dismiss">Not now</string>
+
+    <!-- W3 widget -->
+    <string name="widget_w3_label">Mor · Today</string>
+    <string name="widget_w3_description">Kcal left, macros and a one-tap camera</string>
+    <string name="widget_snap">Snap</string>
+    <string name="widget_macro_protein">Protein</string>
+    <string name="widget_macro_carbs">Carbs</string>
+    <string name="widget_macro_fat">Fat</string>
+    <!-- %1$d eaten g, %2$d goal g; eaten number styled bold -->
+    <string name="widget_macro_value">%1$d/%2$d g</string>
+    <string name="widget_kcal_left">kcal left</string>
+    <string name="widget_kcal_left_empty">kcal left · nothing logged yet</string>
+    <!-- %1$s over amount, e.g. "200 over" -->
+    <string name="widget_over">%1$s over</string>
+    <string name="widget_eaten_of">%1$s eaten of %2$s</string>
+    <string name="widget_signed_out_title">Mor</string>
+    <string name="widget_signed_out_sub">Open Mor to set up your day</string>
+    <string name="widget_no_data_title">—</string>
+    <string name="widget_no_data_sub">Open Mor to load today</string>
+    <!-- %1$d drunk, %2$d goal -->
+    <string name="widget_water">Water %1$d/%2$d</string>
+    <string name="widget_cd_snap">Snap your plate, open camera</string>
+    <string name="widget_cd_summary">Mor, %1$s kilocalories left. Protein %2$d of %3$d grams, carbs %4$d of %5$d grams, fat %6$d of %7$d grams.</string>
+</resources>

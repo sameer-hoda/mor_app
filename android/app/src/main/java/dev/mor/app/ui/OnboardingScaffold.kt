@@ -91,7 +91,8 @@ private fun TipBubble(text: String) {
 
 @Composable
 fun ObPrimaryButton(
-    text: String, enabled: Boolean, disabledText: String? = null, onClick: () -> Unit,
+    text: String, enabled: Boolean, disabledText: String? = null,
+    onDisabledClick: (() -> Unit)? = null, onClick: () -> Unit,
 ) {
     val label = if (!enabled && disabledText != null) disabledText else text
     Box(
@@ -100,7 +101,13 @@ fun ObPrimaryButton(
             .height(52.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(if (enabled) MorColor.Maroon else MorColor.CtaDisabledBg)
-            .then(if (enabled) Modifier.clickableNoIndication(onClick) else Modifier),
+            .then(
+                when {
+                    enabled -> Modifier.clickableNoIndication(onClick)
+                    onDisabledClick != null -> Modifier.clickableNoIndication(onDisabledClick)
+                    else -> Modifier
+                },
+            ),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -132,6 +139,8 @@ fun OnboardingScaffold(
     primaryText: String,
     primaryEnabled: Boolean,
     primaryDisabledText: String? = null,
+    primaryDisabledClick: (() -> Unit)? = null,
+    primaryNote: String? = null,
     onPrimary: () -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -145,7 +154,9 @@ fun OnboardingScaffold(
     // the video's own palace/peacock is the art. The card reports its top edge so
     // NeeluVideoBackground keeps the peacock in the band above the card.
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val maxCard = maxHeight - 16.dp
+        // Section 2: always leave the art band, max(38% of the window, 260dp).
+        val band = maxOf(maxHeight * 0.38f, 260.dp)
+        val maxCard = (maxHeight - band).coerceAtLeast(240.dp)
         val hPad = if (widePadding) 18.dp else 14.dp
         Column(
             Modifier
@@ -190,7 +201,15 @@ fun OnboardingScaffold(
                     .padding(bottom = 6.dp),
             ) { content() }
             Column(Modifier.padding(horizontal = hPad)) {
-                ObPrimaryButton(primaryText, primaryEnabled, primaryDisabledText, onPrimary)
+                primaryNote?.let { note ->
+                    Text(
+                        note, fontFamily = MorInter, fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium, color = Color(0xFF7A1D16),
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                    )
+                }
+                ObPrimaryButton(primaryText, primaryEnabled, primaryDisabledText, primaryDisabledClick, onPrimary)
                 Spacer(Modifier.height(8.dp))
                 Spacer(Modifier.navigationBarsPadding())
             }

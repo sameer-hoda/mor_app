@@ -94,6 +94,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -109,6 +110,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import kotlin.math.abs
@@ -145,6 +147,7 @@ data class V2Answers(
     val weightKg: Float = 72f,
     val targetKg: Float = 66f,
     val paceIdx: Int = 1,
+    val targetDate: String = "",
     val activity: String = "light",
     val times: Map<String, String> = mapOf(
         "breakfast" to "08:30", "lunch" to "13:30", "snack" to "17:00", "dinner" to "21:00"
@@ -168,6 +171,7 @@ class V2Draft(private val ctx: Context) {
                 .put("goal", a.goal).put("diet", a.diet).put("sex", a.sex).put("age", a.age)
                 .put("height_cm", a.heightCm).put("weight_kg", a.weightKg)
                 .put("target_weight_kg", a.targetKg).put("pace_idx", a.paceIdx)
+                .put("target_date", a.targetDate)
                 .put("activity", a.activity)
                 .put("times", org.json.JSONObject(a.times))
                 .put("mealOn", org.json.JSONObject(a.mealOn))
@@ -198,6 +202,7 @@ class V2Draft(private val ctx: Context) {
                 weightKg = j.optDouble("weight_kg", 72.0).toFloat(),
                 targetKg = j.optDouble("target_weight_kg", 66.0).toFloat(),
                 paceIdx = j.optInt("pace_idx", 1),
+                targetDate = j.optString("target_date", ""),
                 activity = j.optString("activity", "light"),
                 times = times, mealOn = mealOn
             )
@@ -523,11 +528,10 @@ private fun stepPose(step: String): String = V2_NEELU[step] ?: "happy"
 /* next-version flow (pack S2) -------------------------------------------- */
 // About you first, then Objective, then Target only for reduce/gain, then
 // Diet. Activity and Meals stay after Diet because the plan maths uses them.
-private val FLOW_BASE = listOf("body", "goal", "target", "diet", "activity", "meals")
+private val FLOW_BASE = listOf("goal", "diet", "body", "target", "activity", "meals")
 private val V2_STEP_KEYS = FLOW_BASE.toSet()
 
-private fun flowFor(goal: String): List<String> =
-    FLOW_BASE.filter { it != "target" || (goal != "maintain" && goal != "healthy") }
+private fun flowFor(goal: String): List<String> = FLOW_BASE
 
 private fun stepNoFor(key: String, goal: String): Int =
     (flowFor(goal).indexOf(key) + 1).coerceAtLeast(1)
@@ -576,10 +580,21 @@ private fun DietStep(draft: V2Draft, dir: Int, onNext: () -> Unit) {
 private fun BodyStep(draft: V2Draft, dir: Int, onNext: () -> Unit) {
     val ctx = LocalContext.current
     val prefs = remember { ctx.getSharedPreferences(V2_PREFS, Context.MODE_PRIVATE) }
-    var hUnit by remember { mutableStateOf(prefs.getString("v2_hunit", "cm") ?: "cm") }
+    var hUnit by remember { mutableStateOf(prefs.getString("v2_hunit", "ftin") ?: "ftin") }
     var wUnit by remember { mutableStateOf(prefs.getString("v2_wunit", "kg") ?: "kg") }
     var keypadFor by remember { mutableStateOf<String?>(null) }
+    var sexError by remember { mutableStateOf(false) }
     val a = draft.answers
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val pulse = remember { Animatable(1f) }
+    LaunchedEffect(sexError) {
+        if (sexError) {
+            repeat(2) {
+                pulse.animateTo(1.03f, tween(175))
+                pulse.animateTo(1f, tween(175))
+            }
+        }
+    }
 
     fun setH(cm: Int) { draft.answers = draft.answers.copy(heightCm = cm); draft.save() }
     fun setW(kg: Float) { draft.answers = draft.answers.copy(weightKg = kg); draft.save() }
@@ -614,31 +629,78 @@ private fun BodyStep(draft: V2Draft, dir: Int, onNext: () -> Unit) {
         title = "About you",
         widePadding = true,
         primaryText = "Continue", primaryEnabled = a.sex.isNotEmpty(),
-        primaryDisabledText = "Pick one to continue",
+        primaryDisabledClick = {
+            sexError = true
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        },
+        primaryNote = if (a.sex.isEmpty()) "Choose Female or Male to continue" else null,
         dir = dir, onPrimary = onNext,
     ) {
-        // v4 #4: S1 sliding-pill control; nothing selected until first tap.
-        PillSegmentedControl(
-            listOf(
-                Segment(
-                    "female", "Female",
-                    icon = R.drawable.ic_opt_female, iconAnim = R.drawable.avd_opt_female,
+        Row(
+            Modifier.fillMaxWidth().padding(top = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                "I am", fontFamily = MorInter, fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold, color = MorColor.Ink,
+            )
+            if (a.sex.isEmpty()) {
+                Text(
+                    "REQUIRED",
+                    fontFamily = MorInter, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.8.sp,
+                    color = if (sexError) Color(0xFFFFF6E6) else Color(0xFF7A1D16),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(if (sexError) Color(0xFF7A1D16) else Color(0xFFF4E1DA))
+                        .padding(horizontal = 7.dp, vertical = 3.dp),
+                )
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .graphicsLayer { scaleX = pulse.value; scaleY = pulse.value }
+                .drawBehind {
+                    if (a.sex.isEmpty()) {
+                        drawRoundRect(
+                            color = Color(0xFFC99A3B),
+                            cornerRadius = CornerRadius(16.dp.toPx()),
+                            style = Stroke(
+                                width = if (sexError) 2.dp.toPx() else 1.5.dp.toPx(),
+                                pathEffect = if (sexError) null
+                                else PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 5.dp.toPx())),
+                            ),
+                        )
+                    }
+                }
+                .padding(2.dp),
+        ) {
+            PillSegmentedControl(
+                listOf(
+                    Segment(
+                        "female", "Female",
+                        icon = R.drawable.ic_opt_female, iconAnim = R.drawable.avd_opt_female,
+                    ),
+                    Segment(
+                        "male", "Male",
+                        icon = R.drawable.ic_opt_male, iconAnim = R.drawable.avd_opt_male,
+                    ),
                 ),
-                Segment(
-                    "male", "Male",
-                    icon = R.drawable.ic_opt_male, iconAnim = R.drawable.avd_opt_male,
-                ),
-            ),
-            selectedKey = a.sex.ifEmpty { null },
-            height = 56.dp,
-            contentDescription = "Sex",
-            onSelect = { k ->
-                MorSound.select(if (k == "female") 0 else 1)
-                draft.answers = draft.answers.copy(sex = k)
-                draft.save()
-            },
-        )
-        Spacer(Modifier.height(8.dp))
+                selectedKey = a.sex.ifEmpty { null },
+                height = 52.dp,
+                contentDescription = "Sex",
+                onSelect = { k ->
+                    MorSound.select(if (k == "female") 0 else 1)
+                    sexError = false
+                    draft.answers = draft.answers.copy(sex = k)
+                    draft.save()
+                },
+            )
+        }
+        Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             Box(Modifier.weight(1f)) {
                 WheelCard(
@@ -729,7 +791,7 @@ private data class KeypadCfg(
 private data class Pace(val key: String, val label: String, val rate: Float, val dailyDelta: Int, val guidance: String)
 
 private val PACES = listOf(
-    Pace("gradual", "Gradual", 0.18f, -300, "Gentle and easy to keep up. Ideal if you have had diets fail before."),
+    Pace("gradual", "Gradual", 0.18f, -300, "Gentle and easy to keep up. Ideal if diets have failed before."),
     Pace("steady", "Steady", 0.36f, -500, "Clear progress every month, with room for treats."),
     Pace("faster", "Faster", 0.54f, -700, "Quicker results. Keep protein up and sleep well."),
 )
@@ -738,7 +800,7 @@ private val GAIN_PACES = listOf(
     Pace("steady", "Steady", 0.36f, 300, "Steady build-up every month, without feeling stuffed."),
     Pace("faster", "Faster", 0.54f, 450, "Quicker results. Keep protein up and sleep well."),
 )
-private val HORIZON_WEEKS = 16.1f
+private val HORIZON_WEEKS = 90f / 7f
 private const val BUILDING_CARD_FRAC = 0.68f
 
 private fun tdeeOf(a: V2Answers): Float {
@@ -751,10 +813,12 @@ private fun tdeeOf(a: V2Answers): Float {
     return bmr * mult
 }
 
-private fun paceTarget(a: V2Answers, pace: Pace): Float {
-    val sign = if (a.goal == "gain") 1f else -1f
-    return a.weightKg + sign * pace.rate * HORIZON_WEEKS
-}
+internal fun paceProjectedKg(startKg: Float, goal: String, rate: Float): Float =
+    if (goal == "gain") startKg + rate * HORIZON_WEEKS
+    else startKg - rate * HORIZON_WEEKS
+
+private fun paceTarget(a: V2Answers, pace: Pace): Float =
+    paceProjectedKg(a.weightKg, a.goal, pace.rate)
 
 /** One cubic Bézier for a pace: start → dip → target, rebuilt per frame. */
 private fun pacePath(w: Float, h: Float, startKg: Float, targetKg: Float, rate: Float, y: (Float) -> Float): Path {
@@ -779,140 +843,250 @@ private fun bezierPoint(p0: Offset, p1: Offset, p2: Offset, p3: Offset, t: Float
 @Composable
 private fun TargetStep(draft: V2Draft, dir: Int, onNext: () -> Unit) {
     val a = draft.answers
+    if (a.goal == "maintain" || a.goal == "healthy") {
+        MaintainTargetStep(draft, dir, onNext)
+        return
+    }
     val reduced = rememberReducedMotion()
     val gain = a.goal == "gain"
     val paces = if (gain) GAIN_PACES else PACES
     val pace = paces[a.paceIdx.coerceIn(0, paces.lastIndex)]
     val start = a.weightKg
-    val projected = (if (gain) start + pace.rate * HORIZON_WEEKS else start - pace.rate * HORIZON_WEEKS)
-        .coerceIn(35f, 160f)
-
-    // One date for the headline, the chart axis and the stored target.
-    val horizon = LocalDateTime.now().plusDays((HORIZON_WEEKS * 7).roundToInt().toLong())
-    val horizonDate = horizon.format(DateTimeFormatter.ofPattern("d MMM"))
-    val axis = remember {
-        val now = LocalDateTime.now()
-        val m = DateTimeFormatter.ofPattern("MMM")
-        listOf(
-            "Today",
-            now.plusDays(28).format(m),
-            now.plusDays(56).format(m),
-            now.plusDays(84).format(m),
-            horizon.format(DateTimeFormatter.ofPattern("d MMM")),
-        )
+    val targetDate = remember {
+        a.targetDate.takeIf { it.isNotBlank() }?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+            ?: LocalDate.now().plusDays(90)
     }
+    val dateText = targetDate.format(DateTimeFormatter.ofPattern("d MMM yyyy", java.util.Locale.ENGLISH))
+    fun projectedFor(p: Pace): Float =
+        paceProjectedKg(start, if (gain) "gain" else "lose", p.rate).coerceIn(35f, 160f)
+    val projected = projectedFor(pace)
+    val shown by animateFloatAsState(
+        projected,
+        tween(if (reduced) 1 else 450, easing = CubicOut),
+        label = "approachKg",
+    )
 
     LaunchedEffect(Unit) {
-        // Issue 13: one decimal before it is stored or sent; the server used to
-        // print three (70.102 kg) because this value went over unrounded.
-        val rounded = (projected * 10f).roundToInt() / 10f
-        draft.answers = draft.answers.copy(targetKg = rounded)
+        draft.answers = draft.answers.copy(
+            targetKg = (projected * 10f).roundToInt() / 10f,
+            targetDate = targetDate.toString(),
+        )
         draft.save()
     }
 
-    val animTarget by animateFloatAsState(
-        projected, tween(if (reduced) 1 else 450, easing = CubicOut), label = "targetNum",
-    )
     val minKcal = if (a.sex == "male") 1500 else 1200
     val planKcal = (((tdeeOf(a).roundToInt() + pace.dailyDelta) + 5) / 10 * 10)
         .coerceAtLeast(minKcal)
-    val change = projected - start
-    // Issue 5: the curve's end point follows the chosen pace (0.18..0.54 kg/wk).
-    val curveFrac by animateFloatAsState(
-        (pace.rate / 0.54f).coerceIn(0f, 1f),
-        tween(if (reduced) 1 else 300, easing = CubicOut),
-        label = "curveFrac",
-    )
 
     OnboardingScaffold(
         step = stepNoFor("target", a.goal), total = totalFor(a.goal),
         bubble = "Three paces. Pick what feels right.",
-        title = "Set your target weight",
+        title = "Select your approach",
         widePadding = true,
         primaryText = "Continue", primaryEnabled = true,
         dir = dir, onPrimary = onNext,
     ) {
-        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        PillSegmentedControl(
+            segments = paces.map { Segment(it.key, it.label) },
+            selectedKey = pace.key,
+            height = 44.dp,
+            contentDescription = "Pace",
+            onSelect = { key ->
+                val idx = paces.indexOfFirst { it.key == key }.coerceAtLeast(0)
+                MorSound.select(idx)
+                val nt = projectedFor(paces[idx])
+                draft.answers = draft.answers.copy(
+                    paceIdx = idx,
+                    targetKg = (nt * 10f).roundToInt() / 10f,
+                    targetDate = targetDate.toString(),
+                )
+                draft.save()
+            },
+        )
+        Spacer(Modifier.height(10.dp))
+        Row(verticalAlignment = Alignment.Bottom) {
             Text(
-                "BY ${horizonDate.uppercase()} YOU COULD BE",
-                fontFamily = MorInter, fontSize = 11.sp, fontWeight = FontWeight.Bold,
-                letterSpacing = 1.5.sp, color = MorColor.GoldText,
+                "In 90 days you could weigh ",
+                fontFamily = MorInter, fontSize = 14.sp, color = MorColor.Ink,
             )
-            Spacer(Modifier.height(2.dp))
-            Row(verticalAlignment = Alignment.Bottom) {
-                Text(
-                    "%.1f".format(animTarget), fontFamily = Cormorant,
-                    fontSize = 48.sp, fontWeight = FontWeight.SemiBold, color = MorColor.Ink,
-                    lineHeight = 50.sp,
-                )
-                Text(
-                    " kg", fontFamily = MorInter, fontSize = 16.sp,
-                    color = MorColor.Muted, modifier = Modifier.padding(bottom = 7.dp),
-                )
-            }
-            Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Pill(
-                    "${if (change < 0) "\u2212" else "+"}${"%.1f".format(abs(change))} kg",
-                    bg = Color(0xFFF1E4D3), fg = Color(0xFF5E3A0E),
-                )
-                Pill(
-                    "${"%,d".format(planKcal)} kcal a day",
-                    bg = MorColor.Track, fg = Color(0xFF4A3F33),
-                )
-            }
-            Spacer(Modifier.height(12.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                paces.forEach { p ->
-                    val on = p.key == pace.key
-                    Column(
-                        Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (on) MorColor.Maroon else Color(0xFFF1E4D3))
-                            .clickable {
-                                val idx = paces.indexOf(p).coerceAtLeast(0)
-                                MorSound.select(idx)
-                                val nt = (if (gain) start + p.rate * HORIZON_WEEKS
-                                else start - p.rate * HORIZON_WEEKS).coerceIn(35f, 160f)
-                                draft.answers = draft.answers.copy(
-                                    paceIdx = idx,
-                                    targetKg = (nt * 10f).roundToInt() / 10f,
-                                )
-                                draft.save()
-                            }
-                            .padding(vertical = 9.dp, horizontal = 4.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Text(
-                            p.label, fontFamily = MorInter, fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (on) Color(0xFFFFFDF6) else MorColor.Ink,
-                        )
-                        Text(
-                            "${"%.2f".format(p.rate)} kg/wk ${if (gain) "gain" else "loss"}",
-                            fontFamily = MorInter, fontSize = 10.sp,
-                            color = if (on) Color(0xFFFFFDF6).copy(alpha = 0.85f) else MorColor.Muted,
-                        )
-                    }
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-            SpecCurve(gain, curveFrac)
-            Row(
-                Modifier.fillMaxWidth().padding(top = 2.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                axis.forEach { l ->
-                    Text(l, fontFamily = MorInter, fontSize = 10.sp, color = Color(0xFF8A7F68))
-                }
-            }
-            Spacer(Modifier.height(8.dp))
             Text(
-                "Illustrative figures only.", fontFamily = MorInter, fontSize = 10.sp,
-                color = MorColor.NoteFaint,
+                "%.1f kg".format(shown),
+                fontFamily = Cormorant, fontSize = 22.sp,
+                fontWeight = FontWeight.SemiBold, color = MorColor.Maroon,
+            )
+            Text(
+                "  ($dateText)",
+                fontFamily = MorInter, fontSize = 14.sp, color = Color(0xFF4E4335),
             )
         }
+        Spacer(Modifier.height(8.dp))
+        Box(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                .background(Color(0xFFFFFBF3))
+                .border(1.dp, MorColor.CardBorder, RoundedCornerShape(16.dp))
+                .padding(6.dp),
+        ) {
+            ApproachChart(
+                startKg = start,
+                paces = paces,
+                selected = pace,
+                projected = { projectedFor(it) },
+                date = targetDate,
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            InfoBubble(
+                "${if (gain) "+" else "−"}${"%.2f".format(pace.rate)} kg",
+                "a week",
+                Modifier.weight(1f),
+            )
+            InfoBubble(
+                "≈${"%,d".format(planKcal)} kcal",
+                "a day",
+                Modifier.weight(1f),
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            pace.guidance,
+            fontFamily = MorInter, fontSize = 13.sp, lineHeight = 19.sp,
+            color = Color(0xFF4E4335),
+        )
+    }
+}
+
+@Composable
+private fun MaintainTargetStep(draft: V2Draft, dir: Int, onNext: () -> Unit) {
+    val a = draft.answers
+    val date = remember {
+        a.targetDate.takeIf { it.isNotBlank() }?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+            ?: LocalDate.now().plusDays(90)
+    }
+    val dateText = date.format(DateTimeFormatter.ofPattern("d MMM yyyy", java.util.Locale.ENGLISH))
+    val kcal = (((tdeeOf(a).roundToInt()) + 5) / 10 * 10)
+        .coerceAtLeast(if (a.sex == "male") 1500 else 1200)
+    LaunchedEffect(Unit) {
+        draft.answers = draft.answers.copy(targetKg = a.weightKg, targetDate = date.toString())
+        draft.save()
+    }
+    val pace = PACES[1]
+    OnboardingScaffold(
+        step = stepNoFor("target", a.goal), total = totalFor(a.goal),
+        bubble = "Hold the line. Keep the routine.",
+        title = "Your target",
+        widePadding = true,
+        primaryText = "Continue", primaryEnabled = true,
+        dir = dir, onPrimary = onNext,
+    ) {
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(
+                "Stay at ",
+                fontFamily = MorInter, fontSize = 14.sp, color = MorColor.Ink,
+            )
+            Text(
+                "${fmtKg(a.weightKg)} kg",
+                fontFamily = Cormorant, fontSize = 22.sp,
+                fontWeight = FontWeight.SemiBold, color = MorColor.Maroon,
+            )
+            Text(
+                "  ($dateText)",
+                fontFamily = MorInter, fontSize = 14.sp, color = Color(0xFF4E4335),
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Box(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                .background(Color(0xFFFFFBF3))
+                .border(1.dp, MorColor.CardBorder, RoundedCornerShape(16.dp))
+                .padding(6.dp),
+        ) {
+            ApproachChart(
+                startKg = a.weightKg,
+                paces = listOf(pace),
+                selected = pace,
+                projected = { a.weightKg },
+                date = date,
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        InfoBubble("≈${"%,d".format(kcal)} kcal", "a day", Modifier.fillMaxWidth())
+    }
+}
+
+@Composable
+private fun InfoBubble(value: String, label: String, modifier: Modifier) {
+    Row(
+        modifier.clip(RoundedCornerShape(12.dp)).background(Color(0xFFEFE4CF))
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Column {
+            Text(
+                value, fontFamily = MorInter, fontSize = 13.5.sp,
+                fontWeight = FontWeight.SemiBold, color = Color(0xFF3A2E22),
+            )
+            Text(
+                label, fontFamily = MorInter, fontSize = 11.sp,
+                color = Color(0xFF5E5245),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ApproachChart(
+    startKg: Float,
+    paces: List<Pace>,
+    selected: Pace,
+    projected: (Pace) -> Float,
+    date: LocalDate,
+) {
+    val projectedValues = paces.map(projected)
+    val minW = minOf(startKg, projectedValues.minOrNull() ?: startKg) - 0.6f
+    val maxW = maxOf(startKg, projectedValues.maxOrNull() ?: startKg) + 0.6f
+    fun y(kg: Float): Float = 22f + (maxW - kg) / (maxW - minW).coerceAtLeast(0.1f) * 88f
+    Box(Modifier.fillMaxWidth().height(132.dp)) {
+        Canvas(Modifier.fillMaxSize()) {
+            val left = 28.dp.toPx()
+            val right = size.width - 28.dp.toPx()
+            drawLine(Color(0xFFE3D5BC), Offset(left, 110.dp.toPx()), Offset(right, 110.dp.toPx()), 1.dp.toPx())
+            paces.filter { it.key != selected.key }.forEach { p ->
+                drawLine(
+                    Color(0xFFCDB993), Offset(left, y(startKg).dp.toPx()),
+                    Offset(right, y(projected(p)).dp.toPx()),
+                    1.5.dp.toPx(),
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx())),
+                )
+            }
+            drawLine(
+                MorColor.Maroon, Offset(left, y(startKg).dp.toPx()),
+                Offset(right, y(projected(selected)).dp.toPx()),
+                3.dp.toPx(), cap = StrokeCap.Round,
+            )
+            drawCircle(Color(0xFFC0392B), 6.dp.toPx(), Offset(left, y(startKg).dp.toPx()))
+            drawCircle(Color(0xFFE2B65A), 7.dp.toPx(), Offset(right, y(projected(selected)).dp.toPx()))
+        }
+        Text(
+            "%.1f kg today".format(startKg), fontFamily = MorInter, fontSize = 11.5.sp,
+            fontWeight = FontWeight.SemiBold, color = Color(0xFF9A2A1F),
+            modifier = Modifier.align(Alignment.TopStart).padding(start = 22.dp, top = 4.dp),
+        )
+        Text(
+            "%.1f kg".format(projected(selected)), fontFamily = MorInter, fontSize = 11.5.sp,
+            fontWeight = FontWeight.Bold, color = Color(0xFF7A5A12),
+            modifier = Modifier.align(Alignment.TopEnd).padding(end = 22.dp, top = 12.dp),
+        )
+        Text(
+            "Today", fontFamily = MorInter, fontSize = 10.5.sp, color = Color(0xFF6B5E4E),
+            modifier = Modifier.align(Alignment.BottomStart).padding(start = 22.dp, bottom = 2.dp),
+        )
+        Text(
+            date.format(DateTimeFormatter.ofPattern("d MMM", java.util.Locale.ENGLISH)),
+            fontFamily = MorInter, fontSize = 10.5.sp, color = Color(0xFF6B5E4E),
+            modifier = Modifier.align(Alignment.BottomEnd).padding(end = 22.dp, bottom = 2.dp),
+        )
     }
 }
 
@@ -1030,13 +1204,16 @@ private fun PlanStep(plan: Plan, draft: V2Draft, onStart: () -> Unit) {
                 // Issue 13: no goal pill when there is no weight change; the
                 // date uses the same short style as the target screen.
                 val g = draft.answers.goal
-                val line = plan.goal_line
-                if (line != null && (g == "lose" || g == "gain")) {
+                if (g == "lose" || g == "gain") {
+                    val line = "${fmtKg(draft.answers.weightKg)} → ${fmtKg(draft.answers.targetKg)} kg"
                     Row(
                         horizontalArrangement = Arrangement.Center,
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                     ) {
-                        Pill("$line · by ${shortPlanDate(plan.target_date)}", bg = MorColor.Track, fg = MorColor.Maroon)
+                        Pill(
+                            "$line · by ${shortPlanDate(draft.answers.targetDate.ifBlank { plan.target_date })}",
+                            bg = MorColor.Track, fg = MorColor.Maroon,
+                        )
                     }
                 }
             }

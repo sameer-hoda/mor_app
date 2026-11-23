@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Compact (3x2) gold camera button, 48dp: 3dp lip under the gold gradient. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="oval"><solid android:color="#B8923A" /></shape>
+    </item>
+    <item android:bottom="3dp">
+        <shape android:shape="oval">
+            <gradient android:angle="270" android:startColor="#F7E6B0" android:centerColor="#E6C66A" android:endColor="#D2AD4E" />
+            <stroke android:width="1dp" android:color="#66785616" />
+        </shape>
+    </item>
+</layer-list>

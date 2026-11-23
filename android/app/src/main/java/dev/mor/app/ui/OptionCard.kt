@@ -230,7 +230,10 @@ fun OptionGroup(
             options.forEach { content(it, Modifier.weight(1f)) }
         }
     } else {
-        Column(modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        Column(
+            modifier.selectableGroup().padding(vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp),
+        ) {
             options.forEach { content(it, Modifier.fillMaxWidth()) }
         }
     }

@@ -3,6 +3,7 @@ package dev.mor.app.ui
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.mor.app.R
@@ -40,8 +41,6 @@ object MorColor {
     val Protein = Color(0xFF3E5F8A)
     val Carbs = Color(0xFFC9A227)
     val Fat = Color(0xFF1D6F64)
-    val NightGold = Color(0xFFE3B23C)
-    val NightPlum = Color(0xFF43222D)
     val HomeCream = Color(0xFFF6EFDC)
 }
 
@@ -64,4 +63,10 @@ val MorInter = FontFamily(
     Font(R.font.inter_500, FontWeight.Medium),
     Font(R.font.inter_600, FontWeight.SemiBold),
     Font(R.font.inter_bold, FontWeight.Bold),
+)
+
+val Newsreader = FontFamily(
+    Font(R.font.newsreader_400, FontWeight.Normal),
+    Font(R.font.newsreader_500, FontWeight.Medium),
+    Font(R.font.newsreader_400_italic, FontWeight.Normal, style = FontStyle.Italic),
 )

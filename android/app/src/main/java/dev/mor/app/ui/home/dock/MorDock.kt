@@ -25,7 +25,6 @@ import dev.mor.app.R
 
 @Composable
 fun MorDock(
-    night: Boolean,
     size: DockSize,
     animate: Boolean,
     onCamera: () -> Unit,
@@ -35,28 +34,14 @@ fun MorDock(
     modifier: Modifier = Modifier,
 ) {
     val metrics = dockMetrics(size)
-    val colors = morDockColors(night)
+    val colors = morDockColors()
     val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val visible = lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
 
     Box(modifier.fillMaxWidth()) {
-        // Fade scrim above the dock so scrolling content disappears under it.
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(24.dp)
-                .align(Alignment.TopCenter)
-                .offset(y = (-24).dp)
-                .background(
-                    Brush.verticalGradient(
-                        listOf(colors.surface.copy(alpha = 0f), colors.surface),
-                    ),
-                ),
-        )
         Column(
             Modifier
                 .fillMaxWidth()
-                .background(colors.surface)
                 .navigationBarsPadding()
                 .padding(
                     start = metrics.dockSide,

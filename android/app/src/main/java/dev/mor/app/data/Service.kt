@@ -3,6 +3,7 @@ package dev.mor.app.data
 import android.content.Context
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.lifecycle.ViewModel
+import dev.mor.app.widget.WidgetSync
 import androidx.lifecycle.viewModelScope
 import com.google.gson.GsonBuilder
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -57,6 +58,7 @@ data class Snack(val msg: String, val err: Boolean = false)
 /** Shared app state: mirrors web store.jsx (profile/home/snackbar). */
 class AppVm : ViewModel() {
     lateinit var store: ServerStore
+    private lateinit var appContext: Context
     private var api: MorApi? = null
 
     private val _profile = MutableStateFlow<Profile?>(null)
@@ -77,8 +79,9 @@ class AppVm : ViewModel() {
      *  Home animates from these values instead of dropping to 0% and restarting. */
     val macroPct = mutableStateMapOf<String, Float>()
 
-    fun init(store: ServerStore) {
+    fun init(store: ServerStore, appContext: Context) {
         this.store = store
+        this.appContext = appContext
         rebuildApi()
     }
 
@@ -96,7 +99,11 @@ class AppVm : ViewModel() {
 
     fun refreshHome() {
         viewModelScope.launch {
-            try { _home.value = api().home() } catch (_: Exception) { }
+            try {
+                val h = api().home()
+                _home.value = h
+                WidgetSync.push(appContext, h, _profile.value)
+            } catch (_: Exception) { }
         }
     }
 
@@ -105,6 +112,7 @@ class AppVm : ViewModel() {
             try {
                 val p = api().profile()
                 _profile.value = p
+                WidgetSync.push(appContext, _home.value, p)
                 onDone(p)
             } catch (_: Exception) {
                 onDone(null)
@@ -117,6 +125,7 @@ class AppVm : ViewModel() {
             try {
                 val p = api().saveProfile(body = patch)
                 _profile.value = p
+                WidgetSync.push(appContext, _home.value, p)
                 onDone(p)
             } catch (e: Exception) {
                 showSnack("Save failed: ${e.message}", true)

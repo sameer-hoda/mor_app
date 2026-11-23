@@ -102,6 +102,10 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.google.code.gson:gson:2.11.0")
 
+    // W3 home-screen widget
+    implementation("androidx.glance:glance-appwidget:1.1.1")
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
+
     // Image loading (scan photos from the backend)
     implementation("io.coil-kt:coil-compose:2.6.0")
 

@@ -164,7 +164,7 @@ fun CameraScreen(nav: NavController, vm: AppVm, slot: String, gallery: Boolean) 
     }
     val permLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()) { hasCam = it }
-    var mode by remember { mutableStateOf("meal") }
+    val mode = "meal"
     var flashOn by remember { mutableStateOf(false) }
     var denied by remember { mutableStateOf(false) }
     var capture: ImageCapture? by remember { mutableStateOf(null) }
@@ -205,11 +205,6 @@ fun CameraScreen(nav: NavController, vm: AppVm, slot: String, gallery: Boolean) 
         }
     }
 
-    fun shift(d: Int) {
-        val tabs = listOf("meal", "label", "barcode")
-        mode = tabs[((tabs.indexOf(mode) + d) % tabs.size + tabs.size) % tabs.size]
-    }
-
     fun shoot() {
         val ic = capture ?: return
         capturing = true
@@ -242,35 +237,19 @@ fun CameraScreen(nav: NavController, vm: AppVm, slot: String, gallery: Boolean) 
             })
     }
 
-    val guideW = when (mode) { "meal" -> 300.dp; "label" -> 230.dp; else -> 300.dp }
-    val guideH = when (mode) { "meal" -> 300.dp; "label" -> 320.dp; else -> 140.dp }
-    val wAnim by animateDpAsState(guideW, tween(if (rememberReducedMotion()) 1 else 450, easing = GuideEase), label = "gw")
-    val hAnim by animateDpAsState(guideH, tween(if (rememberReducedMotion()) 1 else 450, easing = GuideEase), label = "gh")
+    val wAnim by animateDpAsState(300.dp, tween(1), label = "gw")
+    val hAnim by animateDpAsState(300.dp, tween(1), label = "gh")
     val uiAlpha by animateFloatAsState(if (capturing) 0f else 1f, tween(200), label = "guideFade")
 
     Box(Modifier.fillMaxSize().background(MorColor.Ivory)) {
         Column(Modifier.fillMaxSize()) {
-            // -- Preview: top 71%, bottom corners 28dp, edge-to-edge under the status bar.
+            // -- Preview: about 76% of the screen, bottom corners 28dp.
             BoxWithConstraints(
                 Modifier
                     .fillMaxWidth()
-                    .weight(71f)
+                    .weight(76f)
                     .clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp))
-                    .background(Color(0xFF0A0F12))
-                    .pointerInput(Unit) {
-                        var acc = 0f
-                        detectHorizontalDragGestures(
-                            onDragStart = { acc = 0f },
-                            onDragEnd = {
-                                if (acc < -90f) shift(1)
-                                else if (acc > 90f) shift(-1)
-                            },
-                            onDragCancel = { acc = 0f },
-                        ) { change, amt ->
-                            change.consume()
-                            acc += amt
-                        }
-                    },
+                    .background(Color(0xFF0A0F12)),
             ) {
                 if (hasCam && !denied) {
                     AndroidView(
@@ -319,42 +298,7 @@ fun CameraScreen(nav: NavController, vm: AppVm, slot: String, gallery: Boolean) 
                             .alpha(guideAlpha)
                             .size(wAnim, hAnim),
                     ) {
-                        AnimatedContent(
-                            targetState = mode,
-                            transitionSpec = {
-                                fadeIn(tween(300)) togetherWith fadeOut(tween(300))
-                            },
-                            label = "guide",
-                        ) { m ->
-                            GuideArt(m, Modifier.fillMaxSize())
-                        }
-                    }
-                    // Hint chip, 22dp above the preview's bottom edge.
-                    Box(
-                        Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = 22.dp)
-                            .alpha(uiAlpha),
-                    ) {
-                        AnimatedContent(
-                            targetState = mode,
-                            transitionSpec = { fadeIn(tween(300)) togetherWith fadeOut(tween(300)) },
-                            label = "hint",
-                        ) { m ->
-                            Text(
-                                when (m) {
-                                    "meal" -> "Fit the whole plate"
-                                    "label" -> "Line up the nutrition label"
-                                    else -> "Centre the barcode"
-                                },
-                                fontSize = 13.sp, color = Color(0xFF3A2F25),
-                                fontFamily = MorInter, fontWeight = FontWeight.Medium,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(Color(0xEBFFFBF3))
-                                    .padding(14.dp, 7.dp),
-                            )
-                        }
+                        GuideArt("meal", Modifier.fillMaxSize())
                     }
                 } else {
                     Column(
@@ -372,50 +316,22 @@ fun CameraScreen(nav: NavController, vm: AppVm, slot: String, gallery: Boolean) 
                 }
             }
 
-            // -- Ivory deck: mode tabs + dock.
+            // -- Ivory deck: meal-only hint + Gallery / SNAP / Speak.
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .weight(29f)
+                    .weight(24f)
                     .background(MorColor.Ivory)
                     .navigationBarsPadding()
                     .padding(bottom = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Row(
-                    Modifier.selectableGroup().padding(top = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(22.dp),
-                ) {
-                    listOf("meal", "label", "barcode").forEach { m ->
-                        val on = mode == m
-                        Column(
-                            Modifier
-                                .width(IntrinsicSize.Min)
-                                .height(44.dp)
-                                .selectable(
-                                    selected = on, role = Role.Tab,
-                                    onClick = { if (mode != m) { mode = m; MorSound.ensure(ctx); MorSound.select(2) } },
-                                ),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center,
-                        ) {
-                            Text(
-                                m.replaceFirstChar { it.uppercase() },
-                                fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
-                                color = if (on) MorColor.Maroon else Color(0xFF6B5E4E),
-                                fontFamily = MorInter,
-                            )
-                            Spacer(Modifier.height(5.dp))
-                            Box(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .height(2.5.dp)
-                                    .clip(RoundedCornerShape(2.dp))
-                                    .background(if (on) MorColor.Maroon else Color.Transparent),
-                            )
-                        }
-                    }
-                }
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    "Fit the whole plate inside the ring",
+                    fontSize = 13.5.sp, color = Color(0xFF4E4335),
+                    fontFamily = MorInter, fontWeight = FontWeight.Medium,
+                )
                 Spacer(Modifier.weight(1f))
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp),
@@ -427,8 +343,8 @@ fun CameraScreen(nav: NavController, vm: AppVm, slot: String, gallery: Boolean) 
                             Modifier
                                 .size(52.dp)
                                 .clip(CircleShape)
-                                .background(MorColor.Card)
-                                .border(1.5.dp, Color(0xFFD9C49B), CircleShape)
+                                .background(Color(0xFFFFFBF3))
+                                .border(1.5.dp, Color(0xFFC99A3B), CircleShape)
                                 .clickable {
                                     MorSound.ensure(ctx)
                                     MorSound.select(1)
@@ -439,40 +355,22 @@ fun CameraScreen(nav: NavController, vm: AppVm, slot: String, gallery: Boolean) 
                         ) {
                             Icon(
                                 painterResource(R.drawable.ic_cam_gallery), null,
-                                tint = MorColor.Maroon, modifier = Modifier.size(24.dp),
+                                tint = MorColor.Maroon, modifier = Modifier.size(22.dp),
                             )
                         }
                         Spacer(Modifier.height(6.dp))
-                        Text("Gallery", fontSize = 11.5.sp, color = Color(0xFF6B5E4E), fontFamily = MorInter)
+                        Text("Gallery", fontSize = 11.sp, color = Color(0xFF4E4335), fontFamily = MorInter)
                     }
-                    // Shutter: 78dp maroon disc, gold hairline, ivory gap, gold ring.
-                    val sInter = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-                    val pressed by sInter.collectIsPressedAsState()
-                    val scale by animateFloatAsState(if (pressed) 0.92f else 1f, tween(120), label = "shutter")
-                    Box(
-                        Modifier
-                            .size(78.dp)
-                            .graphicsLayer { scaleX = scale; scaleY = scale }
-                            .shadow(10.dp, CircleShape, spotColor = MorColor.Maroon.copy(alpha = 0.3f))
-                            .clip(CircleShape)
-                            .background(MorColor.Maroon)
-                            .clickable(interactionSource = sInter, indication = null, onClick = ::shoot)
-                            .semantics { this.contentDescription = "Take photo" },
-                    ) {
-                        Canvas(Modifier.fillMaxSize()) {
-                            val c = Offset(size.width / 2f, size.height / 2f)
-                            drawCircle(MorColor.Gold, size.width / 2f - 1.25.dp.toPx(), c, style = Stroke(2.5.dp.toPx()))
-                            drawCircle(MorColor.Ivory, size.width / 2f - 4.25.dp.toPx(), c, style = Stroke(4.dp.toPx()))
-                            drawCircle(MorColor.Gold.copy(alpha = 0.6f), 30.dp.toPx(), c, style = Stroke(1.5.dp.toPx()))
-                        }
-                    }
+
+                    SnapDisc(reduced = rememberReducedMotion(), onSnap = ::shoot)
+
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Box(
                             Modifier
                                 .size(52.dp)
                                 .clip(CircleShape)
-                                .background(MorColor.Card)
-                                .border(1.5.dp, Color(0xFFD9C49B), CircleShape)
+                                .background(Color(0xFFFFFBF3))
+                                .border(1.5.dp, Color(0xFFC99A3B), CircleShape)
                                 .clickable {
                                     MorSound.ensure(ctx)
                                     MorSound.select(1)
@@ -483,11 +381,11 @@ fun CameraScreen(nav: NavController, vm: AppVm, slot: String, gallery: Boolean) 
                         ) {
                             Icon(
                                 painterResource(R.drawable.ic_cam_mic), null,
-                                tint = MorColor.Maroon, modifier = Modifier.size(24.dp),
+                                tint = MorColor.Maroon, modifier = Modifier.size(22.dp),
                             )
                         }
                         Spacer(Modifier.height(6.dp))
-                        Text("Speak", fontSize = 11.5.sp, color = Color(0xFF6B5E4E), fontFamily = MorInter)
+                        Text("Speak", fontSize = 11.sp, color = Color(0xFF4E4335), fontFamily = MorInter)
                     }
                 }
             }
@@ -515,6 +413,11 @@ fun CameraScreen(nav: NavController, vm: AppVm, slot: String, gallery: Boolean) 
                     tint = MorColor.Maroon, modifier = Modifier.size(24.dp),
                 )
             }
+            Spacer(Modifier.weight(1f))
+            Text(
+                "Snap your plate", fontFamily = MorDisplay, fontSize = 22.sp,
+                color = Color(0xFFFFF8EA),
+            )
             Spacer(Modifier.weight(1f))
             Box(
                 Modifier
@@ -549,72 +452,82 @@ fun CameraScreen(nav: NavController, vm: AppVm, slot: String, gallery: Boolean) 
     }
 }
 
+@Composable
+private fun SnapDisc(reduced: Boolean, onSnap: () -> Unit) {
+    val inf = rememberInfiniteTransition(label = "snapDisc")
+    val breathe by inf.animateFloat(
+        1f, 1.06f,
+        infiniteRepeatable(tween(2000, easing = FastOutSlowInEasing), repeatMode = androidx.compose.animation.core.RepeatMode.Reverse),
+        label = "snapBreathe",
+    )
+    val haloScale by inf.animateFloat(
+        1f, 1.45f,
+        infiniteRepeatable(tween(1800, easing = LinearEasing)),
+        label = "haloScale",
+    )
+    val haloAlpha by inf.animateFloat(
+        0.55f, 0f,
+        infiniteRepeatable(tween(1800, easing = LinearEasing)),
+        label = "haloAlpha",
+    )
+    val inter = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val pressed by inter.collectIsPressedAsState()
+    val scale = when {
+        reduced -> 1f
+        pressed -> 0.92f
+        else -> breathe
+    }
+    Box(Modifier.size(92.dp), contentAlignment = Alignment.Center) {
+        if (!reduced && !pressed) {
+            Canvas(Modifier.fillMaxSize()) {
+                drawCircle(
+                    Color(0xFFE2B65A).copy(alpha = haloAlpha),
+                    radius = size.minDimension / 2f * haloScale,
+                    style = Stroke(3.dp.toPx()),
+                )
+            }
+        }
+        Box(
+            Modifier
+                .size(80.dp)
+                .graphicsLayer { scaleX = scale; scaleY = scale }
+                .shadow(8.dp, CircleShape, spotColor = Color(0xFFC99A3B).copy(alpha = 0.35f))
+                .clip(CircleShape)
+                .background(Color(0xFFFFF6E6))
+                .border(4.dp, Color(0xFFC99A3B), CircleShape)
+                .clickable(interactionSource = inter, indication = null, onClick = onSnap)
+                .semantics { this.contentDescription = "Take photo" },
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                "SNAP", fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                letterSpacing = 1.96.sp, color = Color(0xFF7A1D16),
+                fontFamily = MorInter,
+            )
+        }
+    }
+}
+
 /** The dotted ring / corner brackets / barcode line, drawn in the animated guide box. */
 @Composable
 private fun GuideArt(mode: String, modifier: Modifier) {
     val reduced = rememberReducedMotion()
-    when (mode) {
-        "meal" -> {
-            val inf = rememberInfiniteTransition(label = "ring")
-            val rot by inf.animateFloat(
-                0f, 360f,
-                infiniteRepeatable(tween(if (reduced) 1 else 14000, easing = LinearEasing)),
-                label = "ringRot",
-            )
-            Canvas(modifier.rotate(rot)) {
-                drawCircle(
-                    Color(0xFFF2C86A), size.width / 2f - 1.5.dp.toPx(), center,
-                    style = Stroke(
-                        3.dp.toPx(), cap = StrokeCap.Round,
-                        pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(
-                            floatArrayOf(2.dp.toPx(), 12.dp.toPx()),
-                        ),
-                    ),
-                )
-            }
-        }
-        else -> {
-            val inf = rememberInfiniteTransition(label = "scan")
-            val line by inf.animateFloat(
-                -46f, 46f,
-                infiniteRepeatable(
-                    tween(if (reduced) 1 else 1100, easing = FastOutSlowInEasing),
-                    repeatMode = androidx.compose.animation.core.RepeatMode.Reverse,
+    val inf = rememberInfiniteTransition(label = "ring")
+    val rot by inf.animateFloat(
+        0f, 360f,
+        infiniteRepeatable(tween(if (reduced) 1 else 14000, easing = LinearEasing)),
+        label = "ringRot",
+    )
+    Canvas(modifier.rotate(rot)) {
+        drawCircle(
+            Color(0xFFF2C86A), size.width / 2f - 1.5.dp.toPx(), center,
+            style = Stroke(
+                3.dp.toPx(), cap = StrokeCap.Round,
+                pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(
+                    floatArrayOf(2.dp.toPx(), 12.dp.toPx()),
                 ),
-                label = "scanY",
-            )
-            Canvas(modifier) {
-                val r = 16.dp.toPx()
-                val arm = 36.dp.toPx()
-                val s = 3.dp.toPx()
-                val g = Color(0xFFF2C86A)
-                // Four corner brackets: arm → quarter arc → arm.
-                listOf(
-                    listOf(Offset(0f, arm), Offset(0f, 0f), Offset(arm, 0f)),
-                    listOf(Offset(size.width - arm, 0f), Offset(size.width, 0f), Offset(size.width, arm)),
-                    listOf(Offset(size.width, size.height - arm), Offset(size.width, size.height), Offset(size.width - arm, size.height)),
-                    listOf(Offset(arm, size.height), Offset(0f, size.height), Offset(0f, size.height - arm)),
-                ).forEach { pts ->
-                    val p = Path()
-                    p.moveTo(pts[0].x, pts[0].y)
-                    p.lineTo(pts[1].x, pts[1].y)
-                    p.lineTo(pts[2].x, pts[2].y)
-                    drawPath(p, g, style = Stroke(s, cap = StrokeCap.Round))
-                }
-                if (mode == "barcode") {
-                    // Gold scan line with a soft glow, ±46dp around the middle.
-                    val y = center.y + line.dp.toPx()
-                    drawLine(
-                        g.copy(alpha = 0.25f), Offset(6.dp.toPx(), y), Offset(size.width - 6.dp.toPx(), y),
-                        6.dp.toPx(), cap = StrokeCap.Round,
-                    )
-                    drawLine(
-                        g, Offset(6.dp.toPx(), y), Offset(size.width - 6.dp.toPx(), y),
-                        2.dp.toPx(), cap = StrokeCap.Round,
-                    )
-                }
-            }
-        }
+            ),
+        )
     }
 }
 
@@ -622,7 +535,7 @@ private fun GuideArt(mode: String, modifier: Modifier) {
 object ScanState {
     var imageB64: String? = null
     var fromGallery: Boolean = false
-    /** Camera mode that captured the photo — drives the "Reading …" copy. */
+    /** Kept for the scan payload; the camera is meal-only. */
     var mode: String = "meal"
     /** Next-version flow: after the read, route to the AI + web chooser
      *  instead of the legacy result screen. Set by the next log screen. */
@@ -696,11 +609,7 @@ fun ScanningScreen(nav: NavController, vm: AppVm) {
         Box(Modifier.fillMaxSize().background(Color(0x80140C08)))
 
         if (failMsg == null) {
-            val title = when (ScanState.mode) {
-                "label" -> "Reading the label…"
-                "barcode" -> "Looking up the product…"
-                else -> "Reading your plate…"
-            }
+            val title = "Reading your plate…"
             Column(
                 Modifier.align(Alignment.Center).padding(horizontal = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -943,6 +852,12 @@ fun ResultScreen(nav: NavController, vm: AppVm, scanId: Long) {
                             }
                             Text(if (it.unsure == true) "—" else "${it.kcal.toInt()} kcal",
                                 fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    if (nn.size > 1) {
+                        Spacer(Modifier.height(10.dp))
+                        NoneOfTheseCard {
+                            nav.navigate("nextlog?slot=${vm.pendingSlot}&mode=voice")
                         }
                     }
                 }
